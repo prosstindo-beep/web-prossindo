@@ -44,83 +44,94 @@ const API_BASE = getApiBaseUrl();
 // TOKEN & AUTH HEADERS HELPER
 // ==========================================
 
+function readStoredSessionToken(key: string): string {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return '';
+  }
+
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return '';
+
+    const trimmedRaw = raw.trim();
+    if (
+      (trimmedRaw.startsWith('ey') || trimmedRaw.length >= 20 || trimmedRaw.includes('.')) &&
+      !trimmedRaw.startsWith('{') &&
+      !trimmedRaw.startsWith('[')
+    ) {
+      return trimmedRaw;
+    }
+
+    const parsed = JSON.parse(trimmedRaw);
+    if (typeof parsed === 'string' && parsed.trim()) {
+      return parsed.trim();
+    }
+    if (parsed && typeof parsed === 'object') {
+      const token =
+        parsed.access_token ||
+        parsed.token ||
+        parsed.session?.access_token ||
+        parsed.session?.token ||
+        parsed.user?.token ||
+        parsed.user?.access_token;
+      if (token && typeof token === 'string' && token.trim()) {
+        return token.trim();
+      }
+    }
+  } catch (e) {}
+
+  return '';
+}
+
+export function getAdminSessionToken(): string {
+  return readStoredSessionToken('supabase_admin_session') || readStoredSessionToken('admin_token');
+}
+
+export function getMemberSessionToken(): string {
+  return readStoredSessionToken('prossindo_member_session');
+}
+
+export function clearAdminSession(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  localStorage.removeItem('supabase_admin_session');
+  localStorage.removeItem('admin_token');
+  localStorage.removeItem('token');
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('auth_token');
+}
+
+export function clearMemberSession(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  localStorage.removeItem('prossindo_member_session');
+}
+
 export function getAuthToken(): string {
   if (typeof window === 'undefined' || !window.localStorage) {
     return '';
   }
 
-  // 1. Periksa penyimpanan sesi admin utama 'supabase_admin_session'
-  try {
-    const raw = localStorage.getItem('supabase_admin_session');
-    if (raw) {
-      // Cek jika raw merupakan string token langsung tanpa JSON format
-      const trimmedRaw = raw.trim();
-      if (
-        (trimmedRaw.startsWith('ey') || trimmedRaw.length >= 20 || trimmedRaw.includes('.')) &&
-        !trimmedRaw.startsWith('{') &&
-        !trimmedRaw.startsWith('[')
-      ) {
-        return trimmedRaw;
-      }
+  const adminToken = getAdminSessionToken();
+  if (adminToken) return adminToken;
 
-      const parsed = JSON.parse(trimmedRaw);
-      if (typeof parsed === 'string' && parsed.trim()) {
-        return parsed.trim();
-      }
-      if (parsed && typeof parsed === 'object') {
-        const token =
-          parsed.access_token ||
-          parsed.token ||
-          parsed.session?.access_token ||
-          parsed.session?.token ||
-          parsed.user?.token ||
-          parsed.user?.access_token;
-        if (token && typeof token === 'string' && token.trim()) {
-          return token.trim();
-        }
-      }
-    }
-  } catch (e) {
-    // Fallback bila raw string tidak valid JSON tapi ada isinya
-    try {
-      const fallbackRaw = localStorage.getItem('supabase_admin_session');
-      if (fallbackRaw && typeof fallbackRaw === 'string' && fallbackRaw.trim().length >= 10) {
-        return fallbackRaw.trim();
-      }
-    } catch {}
-  }
+  const memberToken = getMemberSessionToken();
+  if (memberToken) return memberToken;
 
-  // 2. Periksa data sesi di 'currentUser'
+  // Kompatibilitas sesi lama yang menyimpan token di currentUser.
   try {
     const userRaw = localStorage.getItem('currentUser');
     if (userRaw) {
       const parsedUser = JSON.parse(userRaw);
       if (parsedUser && typeof parsedUser === 'object') {
-        const t = parsedUser.access_token || parsedUser.token || parsedUser.sessionToken;
-        if (t && typeof t === 'string' && t.trim()) return t.trim();
+        const token = parsedUser.access_token || parsedUser.token || parsedUser.sessionToken;
+        if (token && typeof token === 'string' && token.trim()) return token.trim();
       }
     }
   } catch (e) {}
 
-  // 3. Periksa kunci cadangan umum token
-  const fallbackKeys = ['admin_token', 'token', 'access_token', 'auth_token'];
+  const fallbackKeys = ['token', 'access_token', 'auth_token'];
   for (const key of fallbackKeys) {
-    try {
-      const val = localStorage.getItem(key);
-      if (val && typeof val === 'string') {
-        const trimmed = val.trim();
-        if (!trimmed) continue;
-        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-          const p = JSON.parse(trimmed);
-          if (p && typeof p === 'object') {
-            const t = p.access_token || p.token;
-            if (t && typeof t === 'string' && t.trim()) return t.trim();
-          }
-        } else {
-          return trimmed;
-        }
-      }
-    } catch (e) {}
+    const token = readStoredSessionToken(key);
+    if (token) return token;
   }
 
   return '';
@@ -202,7 +213,7 @@ export const dbProxy = {
   async select<T = any>(
     table: string,
     options: DbSelectOptions = {}
-  ): Promise<{ data: T[] | T | null; error: { message: string } | null }> {
+  ): Promise<{ data: T[] | T | null; error: { message: string; status?: number } | null }> {
     try {
       const params = new URLSearchParams();
       if (options.select) params.append('select', options.select);
@@ -230,11 +241,11 @@ export const dbProxy = {
 
       const json = await res.json().catch(() => ({}));
       if (!res.ok && !json.data && json.error) {
-        return { data: null, error: json.error };
+        return { data: null, error: { ...json.error, status: res.status } };
       }
       return {
         data: json.data !== undefined ? json.data : null,
-        error: json.error || null
+        error: json.error ? { ...json.error, status: res.status } : null
       };
     } catch (err: any) {
       console.error(`[dbProxy.select] Error query ke tabel ${table}:`, err);
@@ -245,7 +256,7 @@ export const dbProxy = {
   async insert<T = any>(
     table: string,
     records: any | any[]
-  ): Promise<{ data: T | T[] | null; error: { message: string } | null }> {
+  ): Promise<{ data: T | T[] | null; error: { message: string; status?: number } | null }> {
     try {
       const url = `${API_BASE}/api/db/${encodeURIComponent(table)}`;
       const res = await fetch(url, {
@@ -260,11 +271,11 @@ export const dbProxy = {
 
       const json = await res.json().catch(() => ({}));
       if (!res.ok && json.error) {
-        return { data: null, error: json.error };
+        return { data: null, error: { ...json.error, status: res.status } };
       }
       return {
         data: json.data !== undefined ? json.data : null,
-        error: json.error || null
+        error: json.error ? { ...json.error, status: res.status } : null
       };
     } catch (err: any) {
       console.error(`[dbProxy.insert] Error insert ke tabel ${table}:`, err);
@@ -277,7 +288,7 @@ export const dbProxy = {
     data: any,
     match: Record<string, any>,
     options: { ilike?: boolean; upsert?: boolean } = {}
-  ): Promise<{ data: T | T[] | null; error: { message: string } | null }> {
+  ): Promise<{ data: T | T[] | null; error: { message: string; status?: number } | null }> {
     try {
       const url = `${API_BASE}/api/db/${encodeURIComponent(table)}`;
       const res = await fetch(url, {
@@ -297,11 +308,11 @@ export const dbProxy = {
 
       const json = await res.json().catch(() => ({}));
       if (!res.ok && json.error) {
-        return { data: null, error: json.error };
+        return { data: null, error: { ...json.error, status: res.status } };
       }
       return {
         data: json.data !== undefined ? json.data : null,
-        error: json.error || null
+        error: json.error ? { ...json.error, status: res.status } : null
       };
     } catch (err: any) {
       console.error(`[dbProxy.update] Error update ke tabel ${table}:`, err);
@@ -312,7 +323,7 @@ export const dbProxy = {
   async delete(
     table: string,
     match: Record<string, any>
-  ): Promise<{ success: boolean; error: { message: string } | null }> {
+  ): Promise<{ success: boolean; error: { message: string; status?: number } | null }> {
     try {
       let url = `${API_BASE}/api/db/${encodeURIComponent(table)}`;
       if (match.id !== undefined) {
@@ -334,11 +345,11 @@ export const dbProxy = {
 
       const json = await res.json().catch(() => ({}));
       if (!res.ok && json.error) {
-        return { success: false, error: json.error };
+        return { success: false, error: { ...json.error, status: res.status } };
       }
       return {
         success: json.success !== false,
-        error: json.error || null
+        error: json.error ? { ...json.error, status: res.status } : null
       };
     } catch (err: any) {
       console.error(`[dbProxy.delete] Error delete di tabel ${table}:`, err);
@@ -494,6 +505,7 @@ export async function loginAdminApi(
         }
       };
 
+      clearMemberSession();
       localStorage.setItem('supabase_admin_session', JSON.stringify(session));
       localStorage.setItem('admin_token', data.token);
       return { success: true, session };
@@ -612,11 +624,21 @@ export async function deleteAdminApi(id: string | number): Promise<{
 // MEMBER AUTH API (/api/member/login)
 // ==========================================
 
+export interface MemberSession {
+  access_token: string;
+  token: string;
+  expires_at?: string;
+  user: Member & { role: 'member' };
+}
+
 export async function loginMemberApi(
   username: string
 ): Promise<{
   success: boolean;
-  member?: Member;
+  member?: Member & { role: 'member' };
+  session?: MemberSession;
+  token?: string;
+  expiresAt?: string;
   message?: string;
 }> {
   const cleanUsername = username.trim();
@@ -635,10 +657,40 @@ export async function loginMemberApi(
     });
 
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success && data.member) {
+    const memberPayload = data.member || data.user || {};
+    const token = data.session?.access_token || data.session?.token || data.token;
+    const expiresAt = data.session?.expires_at || data.expires_at;
+
+    if (
+      res.ok &&
+      data.success &&
+      memberPayload.role === 'member' &&
+      typeof token === 'string' &&
+      token.trim()
+    ) {
+      const member: Member & { role: 'member' } = {
+        id: memberPayload.id,
+        username: memberPayload.username,
+        name: memberPayload.name || memberPayload.username,
+        created_at: memberPayload.created_at,
+        role: 'member'
+      };
+      const session: MemberSession = {
+        access_token: token,
+        token,
+        expires_at: expiresAt,
+        user: member
+      };
+
+      clearAdminSession();
+      localStorage.setItem('prossindo_member_session', JSON.stringify(session));
+
       return {
         success: true,
-        member: data.member
+        member,
+        session,
+        token,
+        expiresAt
       };
     }
 

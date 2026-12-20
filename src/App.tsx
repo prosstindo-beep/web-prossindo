@@ -17,7 +17,10 @@ import {
   createAdminApi, 
   deleteAdminApi, 
   uploadFreelancerImagesToStorage,
-  verifyAuthApi
+  verifyAuthApi,
+  clearAdminSession,
+  clearMemberSession,
+  getMemberSessionToken
 } from './api';
 import { ToastContainer } from './components/Toast';
 import { Navbar } from './components/Navbar';
@@ -81,7 +84,21 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Fetch Freelancers from DB Proxy
+  const clearSessionAndRequireLogin = useCallback(() => {
+    clearAdminSession();
+    clearMemberSession();
+    localStorage.removeItem('currentUser');
+    setCurrentUser(null);
+    setFreelancers([]);
+    setMembers([]);
+    setAdmins([]);
+    setWaLeads([]);
+    setSelectedTalent(null);
+    setCurrentView('login');
+  }, []);
+
+  // Fetch Freelancers from DB Proxy. Katalog privat: hanya dipanggil
+  // setelah sesi member/admin terverifikasi atau login berhasil.
   const loadFreelancers = useCallback(async () => {
     setCatalogLoading(true);
     const res = await dbProxy.select<Freelancer>('freelancers');
@@ -89,12 +106,14 @@ export default function App() {
       setFreelancers(res.data);
     } else {
       setFreelancers([]);
-      if (res.error) {
+      if (res.error?.status === 401) {
+        clearSessionAndRequireLogin();
+      } else if (res.error) {
         console.warn('Gagal memuat talenta:', res.error.message);
       }
     }
     setCatalogLoading(false);
-  }, []);
+  }, [clearSessionAndRequireLogin]);
 
   // Fetch Admin-only Data Collections
   const loadAdminData = useCallback(async () => {
@@ -104,6 +123,11 @@ export default function App() {
       dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false })
     ]);
 
+    if (membersRes.error?.status === 401 || leadsRes.error?.status === 401) {
+      clearSessionAndRequireLogin();
+      return;
+    }
+
     setAdmins(adminList);
     if (membersRes.data && Array.isArray(membersRes.data)) {
       setMembers(membersRes.data);
@@ -111,19 +135,15 @@ export default function App() {
     if (leadsRes.data && Array.isArray(leadsRes.data)) {
       setWaLeads(leadsRes.data);
     }
-  }, []);
+  }, [clearSessionAndRequireLogin]);
 
-  // Initial Load: WhatsApp config, Session recovery, Freelancers list
+  // Initial Load: WhatsApp config dan pemulihan sesi.
+  // Katalog sengaja tidak dimuat sebelum sesi sah terverifikasi.
   useEffect(() => {
-    // 1. WhatsApp number
     getWaConfig().then((num) => {
       if (num) setAdminWa(num);
     });
 
-    // 2. Freelancers
-    loadFreelancers();
-
-    // 3. Check and verify existing user session
     const restoreSession = async () => {
       try {
         const savedUser = localStorage.getItem('currentUser');
@@ -140,87 +160,82 @@ export default function App() {
           }
 
           if (token) {
-            // Verifikasi token terlebih dahulu ke POST /api/auth/verify
             const verifyRes = await verifyAuthApi(token);
             if (verifyRes.authenticated && verifyRes.role === 'admin') {
               const serverUser = verifyRes.user || parsed?.user || {};
               const email = serverUser.email || '';
-              const name = serverUser.name || serverUser.username || (email ? email.split('@')[0] : 'Admin');
+              const name = serverUser.name || serverUser.username || 'Admin';
               const adminUser: CurrentUser = {
                 role: 'admin',
                 email,
                 username: serverUser.username || '',
                 name
               };
+              clearMemberSession();
               setCurrentUser(adminUser);
               localStorage.setItem('currentUser', JSON.stringify(adminUser));
               setCurrentView('catalog');
+              await loadFreelancers();
               loadAdminData();
               return;
-            } else {
-              // Jika verifikasi gagal / token invalid, hapus sesi dari localStorage
-              console.warn('[AUTH] Token sesi admin tidak valid atau kedaluwarsa, menghapus sesi dari localStorage.');
-              localStorage.removeItem('supabase_admin_session');
-              if (savedUser) {
-                try {
-                  const pUser = JSON.parse(savedUser);
-                  if (pUser?.role === 'admin') {
-                    localStorage.removeItem('currentUser');
-                  }
-                } catch (e) {}
-              }
+            }
+
+            console.warn('[AUTH] Token sesi admin tidak valid atau kedaluwarsa, menghapus sesi admin.');
+            clearAdminSession();
+            if (savedUser) {
+              try {
+                const parsedUser = JSON.parse(savedUser);
+                if (parsedUser?.role === 'admin') {
+                  localStorage.removeItem('currentUser');
+                }
+              } catch (e) {}
             }
           } else {
-            localStorage.removeItem('supabase_admin_session');
+            clearAdminSession();
           }
         }
 
-        // Restore sesi member jika ada (verifikasi ketat ke tabel members Supabase)
         const currentSavedUser = localStorage.getItem('currentUser');
-        if (currentSavedUser) {
+        const memberToken = getMemberSessionToken();
+
+        if (currentSavedUser && memberToken) {
           const parsedUser: CurrentUser = JSON.parse(currentSavedUser);
           if (parsedUser && parsedUser.username && parsedUser.role === 'member') {
-            try {
-              const checkMember = await dbProxy.select<Member>('members', {
-                filterField: 'username',
-                filterValue: parsedUser.username.trim()
-              });
-              if (
-                checkMember.data &&
-                Array.isArray(checkMember.data) &&
-                checkMember.data.some(
-                  (m) => String(m.username || '').trim().toLowerCase() === parsedUser.username.trim().toLowerCase()
-                )
-              ) {
-                setCurrentUser(parsedUser);
-                setCurrentView('catalog');
-              } else {
-                console.warn('[AUTH] Sesi member tidak valid atau telah dihapus dari tabel members.');
-                localStorage.removeItem('currentUser');
-                setCurrentUser(null);
-                setCurrentView('login');
-              }
-            } catch (err) {
-              console.warn('[AUTH] Gagal memverifikasi sesi member tersimpan:', err);
-              // Verifikasi gagal berarti sesi member tidak diterima (fail closed).
-              localStorage.removeItem('currentUser');
-              setCurrentUser(null);
+            const verifyRes = await verifyAuthApi(memberToken);
+            if (verifyRes.authenticated && verifyRes.role === 'member' && verifyRes.user) {
+              const memberUser: CurrentUser = {
+                role: 'member',
+                username: verifyRes.user.username || parsedUser.username,
+                name: verifyRes.user.name || verifyRes.user.username || parsedUser.name
+              };
+              setCurrentUser(memberUser);
+              localStorage.setItem('currentUser', JSON.stringify(memberUser));
               setCurrentView('catalog');
+              await loadFreelancers();
+              return;
             }
-          } else if (parsedUser && parsedUser.role === 'admin') {
-            // Admin tanpa token terverifikasi tidak diizinkan masuk
-            localStorage.removeItem('currentUser');
-            setCurrentUser(null);
-            setCurrentView('login');
+
+            console.warn('[AUTH] Sesi member tidak valid atau telah kedaluwarsa.');
+            clearSessionAndRequireLogin();
+            return;
           }
+        }
+
+        if (currentSavedUser || memberToken) {
+          clearSessionAndRequireLogin();
+        } else {
+          setFreelancers([]);
+          setCurrentUser(null);
+          setCurrentView('login');
         }
       } catch (e) {
         console.warn('Error reading stored session:', e);
+        clearSessionAndRequireLogin();
       }
     };
 
     restoreSession();
-  }, [loadFreelancers, loadAdminData]);
+  }, [loadFreelancers, loadAdminData, clearSessionAndRequireLogin]);
 
   // Handle Member Login
   const handleMemberLogin = async (username: string): Promise<string | null> => {
@@ -228,7 +243,7 @@ export default function App() {
     const res = await loginMemberApi(username);
     setMemberLoginLoading(false);
 
-    if (res.success && res.member) {
+    if (res.success && res.member && res.member.role === 'member' && res.token) {
       const userObj: CurrentUser = {
         role: 'member',
         username: res.member.username,
@@ -238,6 +253,7 @@ export default function App() {
       localStorage.setItem('currentUser', JSON.stringify(userObj));
       setCurrentView('catalog');
       addToast(`Selamat datang, ${userObj.name}!`, 'success');
+      await loadFreelancers();
       return null;
     } else {
       const errorMessage = res.message || 'Username tidak terdaftar. Silakan hubungi Admin untuk pendaftaran.';
@@ -267,6 +283,7 @@ export default function App() {
       setIsAdminModalOpen(false);
       setCurrentView('admin');
       addToast('Autentikasi Super Admin berhasil. Selamat bekerja!', 'success');
+      await loadFreelancers();
       loadAdminData();
       return true;
     } else {
@@ -277,11 +294,7 @@ export default function App() {
 
   // Handle Logout
   const handleLogout = () => {
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('supabase_admin_session');
-    setCurrentUser(null);
-    setSelectedTalent(null);
-    setCurrentView('login');
+    clearSessionAndRequireLogin();
     addToast('Anda telah berhasil keluar.', 'info');
   };
 
@@ -423,13 +436,30 @@ export default function App() {
     reference: string;
   }) => {
     const res = await dbProxy.insert('wa_leads', [leadData]);
+
+    if (res.error?.status === 401) {
+      clearSessionAndRequireLogin();
+      return;
+    }
+
     if (res.data && Array.isArray(res.data)) {
       setWaLeads((prev) => [...(res.data as WaLead[]), ...prev]);
-    } else {
-      // Background silent refresh
+      return;
+    }
+
+    if (res.error) {
+      console.warn('Gagal mencatat lead WhatsApp:', res.error.message);
+    }
+
+    // Member tidak boleh membaca daftar lead; refresh hanya untuk admin.
+    if (currentUser?.role === 'admin') {
       dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false })
         .then((r) => {
-          if (r.data && Array.isArray(r.data)) setWaLeads(r.data);
+          if (r.error?.status === 401) {
+            clearSessionAndRequireLogin();
+          } else if (r.data && Array.isArray(r.data)) {
+            setWaLeads(r.data);
+          }
         });
     }
   };

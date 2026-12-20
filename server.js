@@ -69,7 +69,25 @@ const adminLoginLimiter = rateLimit({
   }
 });
 
-// 2. Batasi endpoint wa_leads / pendaftaran lead maksimal 10 permintaan per menit untuk mencegah spam database
+// 2. Batasi login member untuk memperlambat tebakan username.
+// Login member tahap ini masih hanya username, jadi batas ini penting.
+const memberLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: {
+    xForwardedForHeader: false,
+    forwardedHeader: false,
+    trustProxy: false
+  },
+  message: {
+    success: false,
+    message: 'Terlalu banyak percobaan login member. Silakan coba lagi setelah 15 menit.'
+  }
+});
+
+// 3. Batasi endpoint wa_leads / pendaftaran lead maksimal 10 permintaan per menit untuk mencegah spam database
 const waLeadsLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 menit
   max: 10, // Maksimal 10 permintaan
@@ -413,24 +431,113 @@ function hasStrongAdminSessionSecret() {
   return secret.length >= 32 && !/(placeholder|your[-_]|example|change[-_ ]?me)/i.test(secret);
 }
 
+const SESSION_TOKEN_CONFIG = {
+  admin: {
+    purpose: 'admin-session',
+    audience: 'prossindo-admin',
+    role: 'admin',
+    ttlMs: 24 * 60 * 60 * 1000
+  },
+  member: {
+    purpose: 'member-session',
+    audience: 'prossindo-member',
+    role: 'member',
+    ttlMs: 12 * 60 * 60 * 1000
+  }
+};
+
+function getSessionSigningKey(purpose) {
+  return crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(`prossindo-session:${purpose}:v1`)
+    .digest();
+}
+
+function signSessionToken(payload, purpose) {
+  const dataStr = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', getSessionSigningKey(purpose))
+    .update(`${purpose}.${dataStr}`)
+    .digest('hex');
+  return `${dataStr}.${signature}`;
+}
+
+// Payload dibaca tanpa dipercaya hanya untuk memilih jalur verifikasi.
+// Keputusan akses tetap wajib melewati pemeriksaan tanda tangan di bawah.
+function readSessionPayload(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    return payload && typeof payload === 'object' ? payload : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function verifySignedSessionToken(token, kind) {
+  const config = SESSION_TOKEN_CONFIG[kind];
+  if (!config || !token || typeof token !== 'string' || !hasStrongAdminSessionSecret()) {
+    return null;
+  }
+
+  const clean = token.trim();
+  const parts = clean.split('.');
+  if (parts.length !== 2) return null;
+
+  const [dataStr, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSigningKey(config.purpose))
+    .update(`${config.purpose}.${dataStr}`)
+    .digest('hex');
+
+  if (
+    sig.length !== expectedSig.length ||
+    !crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))
+  ) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(dataStr, 'base64url').toString('utf8'));
+    if (
+      !payload ||
+      payload.purpose !== config.purpose ||
+      payload.aud !== config.audience ||
+      payload.role !== config.role ||
+      !payload.exp ||
+      Date.now() >= payload.exp
+    ) {
+      return null;
+    }
+    return payload;
+  } catch (e) {
+    return null;
+  }
+}
+
 function generateSessionToken(adminData) {
   if (!hasStrongAdminSessionSecret()) {
     throw new Error('Konfigurasi sesi admin belum aman.');
   }
+  const config = SESSION_TOKEN_CONFIG.admin;
+  const now = Date.now();
   const payload = {
     id: adminData.id,
     username: adminData.username || '',
     email: adminData.email || '',
     name: adminData.name || adminData.username || '',
-    role: 'admin',
-    exp: Date.now() + (24 * 60 * 60 * 1000) // 24 jam masa berlaku
+    role: config.role,
+    purpose: config.purpose,
+    aud: config.audience,
+    iat: now,
+    exp: now + config.ttlMs
   };
-  const dataStr = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(dataStr).digest('hex');
-  const token = `${dataStr}.${signature}`;
+  const token = signSessionToken(payload, config.purpose);
 
   activeAdminSessions.set(token, {
-    user: adminData,
+    user: { ...adminData, role: 'admin' },
     expiresAt: payload.exp
   });
   return token;
@@ -441,47 +548,139 @@ function verifyServerSessionToken(token) {
   const clean = token.trim();
   if (!hasStrongAdminSessionSecret()) return null;
 
+  const unverifiedPayload = readSessionPayload(clean);
+  if (unverifiedPayload?.purpose && unverifiedPayload.purpose !== SESSION_TOKEN_CONFIG.admin.purpose) {
+    return null;
+  }
+
   // 1. Cek dari Map memori aktif
   const session = activeAdminSessions.get(clean);
   if (session) {
-    if (Date.now() > session.expiresAt) {
+    if (Date.now() > session.expiresAt || session.user?.role !== 'admin') {
       activeAdminSessions.delete(clean);
       return null;
     }
     return session.user;
   }
 
-  // 2. Cek token HMAC stateless (bertahan saat server restart / reload)
-  if (clean.includes('.')) {
-    const parts = clean.split('.');
-    if (parts.length === 2) {
-      const [dataStr, sig] = parts;
-      try {
-        const expectedSig = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(dataStr).digest('hex');
-        if (sig.length === expectedSig.length && crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))) {
-          const payload = JSON.parse(Buffer.from(dataStr, 'base64url').toString('utf8'));
-          if (payload && payload.role === 'admin' && payload.exp && Date.now() < payload.exp) {
-            const user = {
-              id: payload.id,
-              username: payload.username,
-              email: payload.email,
-              name: payload.name,
-              role: payload.role
-            };
-            activeAdminSessions.set(clean, { user, expiresAt: payload.exp });
-            return user;
-          }
-        }
-      } catch (e) {
-        // Abaikan kesalahan parse token HMAC
-      }
-    }
-  }
+  // 2. Cek token bertanda tangan dengan purpose/audience khusus admin.
+  const payload = verifySignedSessionToken(clean, 'admin');
+  if (!payload) return null;
 
-  return null;
+  const user = {
+    id: payload.id,
+    username: payload.username,
+    email: payload.email,
+    name: payload.name,
+    role: payload.role
+  };
+  activeAdminSessions.set(clean, { user, expiresAt: payload.exp });
+  return user;
 }
 
-function extractAdminToken(req) {
+function generateMemberSessionToken(memberData) {
+  if (!hasStrongAdminSessionSecret()) {
+    throw new Error('Konfigurasi sesi member belum aman.');
+  }
+  const config = SESSION_TOKEN_CONFIG.member;
+  const now = Date.now();
+  const payload = {
+    id: memberData.id,
+    username: memberData.username || '',
+    name: memberData.name || memberData.username || '',
+    role: config.role,
+    purpose: config.purpose,
+    aud: config.audience,
+    iat: now,
+    exp: now + config.ttlMs
+  };
+  return {
+    token: signSessionToken(payload, config.purpose),
+    expiresAt: new Date(payload.exp).toISOString()
+  };
+}
+
+function verifyMemberSessionToken(token) {
+  const payload = verifySignedSessionToken(token, 'member');
+  if (!payload) return null;
+  return {
+    id: payload.id,
+    username: payload.username,
+    name: payload.name,
+    role: payload.role
+  };
+}
+
+async function verifyMemberAuth(req) {
+  const token = extractAuthToken(req);
+  if (!token || !hasStrongAdminSessionSecret()) return null;
+
+  const unverifiedPayload = readSessionPayload(token);
+  if (unverifiedPayload?.purpose !== SESSION_TOKEN_CONFIG.member.purpose) {
+    return null;
+  }
+
+  const sessionUser = verifyMemberSessionToken(token);
+  if (!sessionUser || sessionUser.role !== 'member') return null;
+
+  const sb = getSupabaseClient();
+  if (!sb) return null;
+
+  try {
+    let query = sb
+      .from('members')
+      .select('id, username, name, created_at');
+
+    if (sessionUser.id !== undefined && sessionUser.id !== null && sessionUser.id !== '') {
+      query = query.eq('id', sessionUser.id);
+    } else if (sessionUser.username) {
+      query = query.ilike('username', sessionUser.username);
+    } else {
+      return null;
+    }
+
+    const { data, error } = await query;
+    if (error || !Array.isArray(data)) return null;
+
+    const foundMember = data.find(member => {
+      const sameId =
+        sessionUser.id !== undefined &&
+        sessionUser.id !== null &&
+        sessionUser.id !== '' &&
+        String(member.id) === String(sessionUser.id);
+      const sameUsername =
+        String(member.username || '').trim().toLowerCase() ===
+        String(sessionUser.username || '').trim().toLowerCase();
+      return sameId && sameUsername;
+    });
+
+    if (!foundMember) return null;
+
+    return {
+      role: 'member',
+      user: {
+        id: foundMember.id,
+        username: foundMember.username,
+        name: foundMember.name || foundMember.username,
+        created_at: foundMember.created_at,
+        role: 'member'
+      }
+    };
+  } catch (err) {
+    console.error('[AUTH] Kesalahan saat verifikasi sesi member:', err.message || err);
+    return null;
+  }
+}
+
+async function verifyAnyAuth(req) {
+  const payload = readSessionPayload(extractAuthToken(req));
+  if (payload?.purpose === SESSION_TOKEN_CONFIG.member.purpose) {
+    return verifyMemberAuth(req);
+  }
+  return verifyAdminAuth(req);
+}
+
+function extractAuthToken(req) {
   // 1. Dari Header Authorization
   const authHeader = req.headers.authorization || req.headers.Authorization;
   if (authHeader && typeof authHeader === 'string') {
@@ -530,17 +729,73 @@ function extractAdminToken(req) {
   return null;
 }
 
+const extractAdminToken = extractAuthToken;
+
 async function verifyAdminAuth(req) {
-  const token = extractAdminToken(req);
+  const token = extractAuthToken(req);
   if (!token || !hasStrongAdminSessionSecret()) return null;
+
+  const unverifiedPayload = readSessionPayload(token);
+  if (
+    unverifiedPayload?.purpose &&
+    unverifiedPayload.purpose !== SESSION_TOKEN_CONFIG.admin.purpose
+  ) {
+    return null;
+  }
 
   const sb = getSupabaseClient();
   if (IS_PRODUCTION && !sb) return null;
 
-  // 1. Periksa jika token merupakan server session token yang valid
+  // 1. Periksa token sesi server khusus admin, lalu pastikan baris admin
+  // masih ada agar penghapusan admin langsung mencabut akses token lama.
   const sessionUser = verifyServerSessionToken(token);
   if (sessionUser && sessionUser.role === 'admin') {
-    return { role: 'admin', isSuperAdmin: true, user: sessionUser };
+    if (!sb) {
+      return { role: 'admin', isSuperAdmin: true, user: sessionUser };
+    }
+
+    try {
+      const { data: adminRows, error: dbError } = await sb
+        .from('admins')
+        .select('id, username, email, role');
+
+      if (dbError || !Array.isArray(adminRows)) return null;
+
+      const matchedAdmin = adminRows.find(admin => {
+        if (admin.role !== 'admin') return false;
+        const sameId =
+          sessionUser.id !== undefined &&
+          sessionUser.id !== null &&
+          sessionUser.id !== '' &&
+          String(admin.id) === String(sessionUser.id);
+        const sameUsername =
+          sessionUser.username &&
+          String(admin.username || '').trim().toLowerCase() ===
+            String(sessionUser.username).trim().toLowerCase();
+        const sameEmail =
+          sessionUser.email &&
+          String(admin.email || '').trim().toLowerCase() ===
+            String(sessionUser.email).trim().toLowerCase();
+        return sameId || sameUsername || sameEmail;
+      });
+
+      if (!matchedAdmin) return null;
+
+      return {
+        role: 'admin',
+        isSuperAdmin: true,
+        user: {
+          id: matchedAdmin.id,
+          email: matchedAdmin.email || sessionUser.email || '',
+          username: matchedAdmin.username || '',
+          name: sessionUser.name || matchedAdmin.username || '',
+          role: 'admin'
+        }
+      };
+    } catch (err) {
+      console.error('[AUTH] Kesalahan saat memeriksa sesi admin:', err.message || err);
+      return null;
+    }
   }
 
   if (!sb) {
@@ -565,7 +820,7 @@ async function verifyAdminAuth(req) {
     // 2. Memastikan akun pengguna memiliki role = 'admin' pada tabel admins
     const { data: adminRows, error: dbError } = await sb
       .from('admins')
-      .select('*');
+      .select('id, username, email, role');
 
     if (dbError || !Array.isArray(adminRows) || adminRows.length === 0) {
       console.warn('[AUTH] Gagal memuat tabel admins atau tabel kosong di Supabase:', dbError?.message);
@@ -603,7 +858,7 @@ async function verifyAdminAuth(req) {
         authId: authUser.id,
         email: matchedAdmin.email || authUser.email,
         username: matchedAdmin.username || '',
-        name: matchedAdmin.name || matchedAdmin.username || '',
+        name: matchedAdmin.username || '',
         role: 'admin'
       }
     };
@@ -669,10 +924,10 @@ app.post('/api/config/wa', async (req, res) => {
   }
 });
 
-// Endpoint untuk verifikasi sesi Supabase Auth di sisi server
+// Endpoint verifikasi sesi admin/member di sisi server.
 app.post('/api/auth/verify', async (req, res) => {
   try {
-    const token = extractAdminToken(req);
+    const token = extractAuthToken(req);
 
     if (!token) {
       return res.status(401).json({ authenticated: false, message: 'Token otentikasi tidak ditemukan.' });
@@ -684,17 +939,22 @@ app.post('/api/auth/verify', async (req, res) => {
         message: 'Konfigurasi autentikasi belum lengkap.'
       });
     }
-    // Verifikasi sesi admin dari server-side state
-    const serverAdmin = verifyServerSessionToken(token);
-    if (serverAdmin && serverAdmin.role === 'admin') {
-      return res.json({ authenticated: true, role: 'admin', user: serverAdmin });
+
+    const adminAuth = await verifyAdminAuth(req);
+    if (adminAuth && adminAuth.role === 'admin') {
+      return res.json({ authenticated: true, role: 'admin', user: adminAuth.user });
+    }
+
+    const memberAuth = await verifyMemberAuth(req);
+    if (memberAuth && memberAuth.role === 'member') {
+      return res.json({ authenticated: true, role: 'member', user: memberAuth.user });
     }
 
     const { supabaseUrl, supabaseKey } = getSupabaseConfig();
     if (!supabaseUrl || !supabaseKey) {
-      return res.status(401).json({ 
-        authenticated: false, 
-        message: 'Sesi otentikasi tidak valid.' 
+      return res.status(401).json({
+        authenticated: false,
+        message: 'Sesi otentikasi tidak valid.'
       });
     }
 
@@ -705,15 +965,16 @@ app.post('/api/auth/verify', async (req, res) => {
       }
     });
 
-    const data = await resp.json();
+    const data = await resp.json().catch(() => ({}));
     if (resp.ok && data && data.id) {
-      return res.json({ authenticated: true, user: data });
-    } else {
-      return res.status(401).json({ 
-        authenticated: false, 
-        message: data.msg || data.message || 'Sesi otentikasi tidak valid atau telah kedaluwarsa.' 
-      });
+      // Pengguna Supabase Auth biasa tidak otomatis menjadi member/admin.
+      return res.json({ authenticated: true, role: 'authenticated', user: data });
     }
+
+    return res.status(401).json({
+      authenticated: false,
+      message: data.msg || data.message || 'Sesi otentikasi tidak valid atau telah kedaluwarsa.'
+    });
   } catch (err) {
     console.error('Auth verification error:', err.message || err);
     return res.status(401).json({ authenticated: false, message: 'Autentikasi gagal atau token tidak valid.' });
@@ -784,58 +1045,68 @@ app.post('/api/admin/create-admin', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanUsername = (username || cleanEmail.split('@')[0]).trim().replace(/\s+/g, '_');
-    const cleanName = (name || cleanUsername).trim();
-    const bcryptPasswordHash = await bcrypt.hash(password, 10);
+    const cleanUsername = String(username || cleanEmail.split('@')[0]).trim().replace(/\s+/g, '_');
+    const cleanName = String(name || cleanUsername).trim();
+
+    if (cleanEmail.length > 254 || cleanUsername.length > 100 || cleanName.length > 100) {
+      return res.status(400).json({ success: false, message: 'Data admin baru terlalu panjang.' });
+    }
+    if (!cleanUsername) {
+      return res.status(400).json({ success: false, message: 'Username admin baru wajib diisi.' });
+    }
 
     const sb = getSupabaseClient();
     if (!sb) {
       return res.status(503).json({ success: false, message: 'Layanan autentikasi belum terkonfigurasi.' });
     }
 
-    // 1. Periksa apakah username sudah ada di tabel admins Supabase
-    const { data: existingDbAdmins } = await sb
+    // 1. Username dan email admin harus unik. Akun lama tidak pernah
+    // ditimpa lewat endpoint pembuatan admin.
+    const { data: existingDbAdmins, error: existingError } = await sb
       .from('admins')
-      .select('id, username')
-      .ilike('username', cleanUsername);
+      .select('id, username, email');
 
-    let dbAdminRecord = null;
-    if (existingDbAdmins && existingDbAdmins.length > 0) {
-      // Perbarui password hash jika admin dengan username ini sudah ada
-      const { data: updated, error: updErr } = await sb
-        .from('admins')
-        .update({ 
-          password_hash: bcryptPasswordHash,
-          email: cleanEmail
-        })
-        .eq('id', existingDbAdmins[0].id)
-        .select();
-
-      if (updErr) {
-        console.error('CRITICAL: Gagal update password admin di Supabase:', updErr.message);
-        return res.status(500).json({ success: false, message: 'Gagal memperbarui admin di database: ' + updErr.message });
-      }
-      dbAdminRecord = updated?.[0];
-      console.log(`[AUTH] Password hash admin "${cleanUsername}" berhasil diperbarui di tabel admins Supabase dengan bcrypt.`);
-    } else {
-      // 2. Eksekusi INSERT langsung ke tabel admins Supabase dengan hash bcrypt
-      const { data: inserted, error: insErr } = await sb
-        .from('admins')
-        .insert([{
-          username: cleanUsername,
-          email: cleanEmail,
-          password_hash: bcryptPasswordHash,
-          role: 'admin'
-        }])
-        .select();
-
-      if (insErr) {
-        console.error('CRITICAL: Gagal INSERT ke tabel admins Supabase:', insErr.message);
-        return res.status(500).json({ success: false, message: 'Gagal menambahkan admin ke database: ' + insErr.message });
-      }
-      dbAdminRecord = inserted?.[0];
-      console.log(`[AUTH] Admin baru "${cleanUsername}" berhasil disimpan ke tabel admins Supabase:`);
+    if (existingError || !Array.isArray(existingDbAdmins)) {
+      console.error('[AUTH] Gagal memeriksa duplikasi admin:', existingError?.message);
+      return res.status(500).json({ success: false, message: 'Gagal memeriksa data admin di database.' });
     }
+
+    const duplicateAdmin = existingDbAdmins.find(admin =>
+      String(admin.username || '').trim().toLowerCase() === cleanUsername.toLowerCase() ||
+      String(admin.email || '').trim().toLowerCase() === cleanEmail
+    );
+
+    if (duplicateAdmin) {
+      return res.status(409).json({
+        success: false,
+        message: 'Username atau email admin sudah digunakan. Akun lama tidak diubah.'
+      });
+    }
+
+    const bcryptPasswordHash = await bcrypt.hash(password, 10);
+    const { data: inserted, error: insErr } = await sb
+      .from('admins')
+      .insert([{
+        username: cleanUsername,
+        email: cleanEmail,
+        password_hash: bcryptPasswordHash,
+        role: 'admin'
+      }])
+      .select('id, username, email, role');
+
+    if (insErr) {
+      if (insErr.code === '23505') {
+        return res.status(409).json({
+          success: false,
+          message: 'Username atau email admin sudah digunakan. Akun lama tidak diubah.'
+        });
+      }
+      console.error('CRITICAL: Gagal INSERT ke tabel admins Supabase:', insErr.message);
+      return res.status(500).json({ success: false, message: 'Gagal menambahkan admin ke database: ' + insErr.message });
+    }
+
+    const dbAdminRecord = inserted?.[0];
+    console.log(`[AUTH] Admin baru "${cleanUsername}" berhasil disimpan ke tabel admins Supabase.`);
 
     const adminEntry = {
       id: dbAdminRecord?.id || Date.now(),
@@ -1039,7 +1310,7 @@ app.post('/api/admin/login', adminLoginLimiter, handleAdminLogin);
 app.post('/api/admin/verify-credentials', adminLoginLimiter, handleAdminLogin);
 
 // Endpoint untuk login member dengan verifikasi strict ke tabel members Supabase
-app.post('/api/member/login', async (req, res) => {
+app.post('/api/member/login', memberLoginLimiter, async (req, res) => {
   try {
     const { username } = req.body || {};
 
@@ -1050,6 +1321,10 @@ app.post('/api/member/login', async (req, res) => {
     const cleanUsername = username.trim();
     const lowerUser = cleanUsername.toLowerCase();
 
+    if (cleanUsername.length > 100) {
+      return res.status(400).json({ success: false, message: 'Username member terlalu panjang.' });
+    }
+
     if (lowerUser === 'admin' || lowerUser === 'superadmin') {
       return res.status(400).json({ 
         success: false, 
@@ -1058,7 +1333,7 @@ app.post('/api/member/login', async (req, res) => {
     }
 
     const sb = getSupabaseClient();
-    if (!sb) {
+    if (!sb || !hasStrongAdminSessionSecret()) {
       return res.status(503).json({
         success: false,
         message: 'Layanan login member belum terkonfigurasi.'
@@ -1092,17 +1367,29 @@ app.post('/api/member/login', async (req, res) => {
       });
     }
 
+    const memberPayload = {
+      id: foundMember.id,
+      username: foundMember.username,
+      name: foundMember.name || foundMember.username,
+      created_at: foundMember.created_at,
+      role: 'member'
+    };
+    const memberSession = generateMemberSessionToken(memberPayload);
+
     console.log(`[MEMBER LOGIN] Member terverifikasi valid: id=${foundMember.id}, username=${foundMember.username}`);
 
     return res.json({
       success: true,
       message: 'Login member berhasil.',
-      member: {
-        id: foundMember.id,
-        username: foundMember.username,
-        name: foundMember.name || foundMember.username,
-        created_at: foundMember.created_at,
-        role: 'member'
+      member: memberPayload,
+      user: memberPayload,
+      token: memberSession.token,
+      expires_at: memberSession.expiresAt,
+      session: {
+        access_token: memberSession.token,
+        token: memberSession.token,
+        expires_at: memberSession.expiresAt,
+        user: memberPayload
       }
     });
   } catch (err) {
@@ -1122,9 +1409,8 @@ app.delete('/api/admin/:id', async (req, res) => {
     const { id } = req.params;
     const cleanId = String(id).trim();
 
-    // Lindungi akun superadmin utama agar tidak terhapus
-    if (cleanId.toLowerCase() === 'admin') {
-      return res.status(400).json({ success: false, message: 'Akun Super Admin utama tidak dapat dihapus.' });
+    if (!cleanId || cleanId.length > 100) {
+      return res.status(400).json({ success: false, message: 'Identitas admin yang akan dihapus tidak valid.' });
     }
 
     const sb = getSupabaseClient();
@@ -1132,21 +1418,76 @@ app.delete('/api/admin/:id', async (req, res) => {
       return res.status(503).json({ success: false, message: 'Layanan autentikasi belum terkonfigurasi.' });
     }
 
-    const numId = parseInt(cleanId, 10);
-    let deleteQuery = sb.from('admins').delete();
-    if (!isNaN(numId) && String(numId) === cleanId) {
-      deleteQuery = deleteQuery.eq('id', numId);
-    } else {
-      deleteQuery = deleteQuery.ilike('username', cleanId);
+    const { data: adminRows, error: listError } = await sb
+      .from('admins')
+      .select('id, username, email, role');
+
+    if (listError || !Array.isArray(adminRows)) {
+      console.error('[ADMIN] Gagal memeriksa daftar admin sebelum penghapusan:', listError?.message);
+      return res.status(500).json({ success: false, message: 'Gagal memeriksa data admin di database.' });
     }
 
-    const { error: delErr } = await deleteQuery;
+    const targetAdmin = adminRows.find(admin =>
+      String(admin.id) === cleanId ||
+      String(admin.username || '').trim().toLowerCase() === cleanId.toLowerCase()
+    );
+
+    if (!targetAdmin) {
+      return res.status(404).json({ success: false, message: 'Admin yang akan dihapus tidak ditemukan.' });
+    }
+
+    const currentAdmin = adminAuth.user || {};
+    const isSelf =
+      (currentAdmin.id !== undefined &&
+        currentAdmin.id !== null &&
+        currentAdmin.id !== '' &&
+        String(currentAdmin.id) === String(targetAdmin.id)) ||
+      (currentAdmin.username &&
+        String(currentAdmin.username).trim().toLowerCase() ===
+          String(targetAdmin.username || '').trim().toLowerCase()) ||
+      (currentAdmin.email &&
+        String(currentAdmin.email).trim().toLowerCase() ===
+          String(targetAdmin.email || '').trim().toLowerCase());
+
+    if (isSelf) {
+      return res.status(409).json({
+        success: false,
+        message: 'Admin yang sedang login tidak dapat menghapus akunnya sendiri.'
+      });
+    }
+
+    const adminRoleCount = adminRows.filter(admin => admin.role === 'admin').length;
+    if (targetAdmin.role === 'admin' && adminRoleCount <= 1) {
+      return res.status(409).json({
+        success: false,
+        message: 'Admin terakhir tidak dapat dihapus.'
+      });
+    }
+
+    const { error: delErr } = await sb
+      .from('admins')
+      .delete()
+      .eq('id', targetAdmin.id);
+
     if (delErr) {
       console.error('[ADMIN] Gagal menghapus admin dari database Supabase:', delErr.message);
       return res.status(500).json({ success: false, message: 'Gagal menghapus admin dari database: ' + delErr.message });
     }
 
-    console.log(`[AUTH] Admin "${cleanId}" berhasil dihapus dari tabel admins Supabase.`);
+    for (const [token, session] of activeAdminSessions.entries()) {
+      const sessionUser = session.user || {};
+      if (
+        String(sessionUser.id) === String(targetAdmin.id) ||
+        String(sessionUser.username || '').trim().toLowerCase() ===
+          String(targetAdmin.username || '').trim().toLowerCase() ||
+        String(sessionUser.email || '').trim().toLowerCase() ===
+          String(targetAdmin.email || '').trim().toLowerCase()
+      ) {
+        activeAdminSessions.delete(token);
+      }
+    }
+
+    console.log(`[AUTH] Admin "${targetAdmin.username || targetAdmin.id}" berhasil dihapus dari tabel admins Supabase.`);
     return res.json({ success: true, message: 'Admin berhasil dihapus dari database.' });
   } catch (err) {
     console.error('Error saat menghapus admin:', err.message || err);
@@ -1235,10 +1576,430 @@ app.post('/api/upload/freelancer-image', async (req, res) => {
 // BACKEND DATABASE PROXY (SUPABASE PROXY ARCHITECTURE)
 // ==========================================
 
-const ALLOWED_TABLES = new Set(['freelancers', 'members', 'admin_config', 'admins', 'wa_leads']);
+const DB_TABLE_RULES = {
+  freelancers: {
+    readAccess: 'member',
+    select: ['id', 'name', 'location', 'status', 'service', 'description', 'images', 'created_at'],
+    order: ['id', 'name', 'location', 'status', 'service', 'created_at'],
+    filter: ['id', 'name', 'location', 'status', 'service'],
+    defaultLimit: 500,
+    maxLimit: 500
+  },
+  members: {
+    readAccess: 'admin',
+    select: ['id', 'username', 'name', 'created_at'],
+    order: ['id', 'username', 'name', 'created_at'],
+    filter: ['id', 'username', 'name'],
+    defaultLimit: 500,
+    maxLimit: 500
+  },
+  admin_config: {
+    readAccess: 'admin',
+    select: ['id', 'wa_number'],
+    order: ['id'],
+    filter: ['id'],
+    defaultLimit: 10,
+    maxLimit: 10
+  },
+  admins: {
+    readAccess: 'admin',
+    select: ['id', 'username', 'email', 'role'],
+    order: ['id', 'username', 'email', 'role'],
+    filter: ['id', 'username', 'email', 'role'],
+    defaultLimit: 100,
+    maxLimit: 100
+  },
+  wa_leads: {
+    readAccess: 'admin',
+    select: ['id', 'member_name', 'talent_name', 'service', 'reference', 'created_at'],
+    order: ['id', 'member_name', 'talent_name', 'created_at'],
+    filter: ['id', 'member_name', 'talent_name', 'service', 'reference'],
+    defaultLimit: 500,
+    maxLimit: 500
+  }
+};
+
+const ALLOWED_TABLES = new Set(Object.keys(DB_TABLE_RULES));
 
 function isValidTable(table) {
   return typeof table === 'string' && ALLOWED_TABLES.has(table.toLowerCase());
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseDbSelectOptions(req, cleanTable) {
+  const rule = DB_TABLE_RULES[cleanTable];
+  const query = req.query || {};
+
+  let selectFields = [...rule.select];
+  if (query.select !== undefined) {
+    if (typeof query.select !== 'string' || !query.select.trim()) {
+      return { error: 'Parameter select tidak valid.' };
+    }
+    if (query.select.trim() !== '*') {
+      const requestedFields = query.select.split(',').map(field => field.trim()).filter(Boolean);
+      if (
+        requestedFields.length === 0 ||
+        requestedFields.some(field => !rule.select.includes(field))
+      ) {
+        return { error: 'Kolom select tidak diizinkan untuk tabel ini.' };
+      }
+      selectFields = [...new Set(requestedFields)];
+    }
+  }
+
+  let order = null;
+  if (query.order !== undefined) {
+    if (typeof query.order !== 'string' || !rule.order.includes(query.order)) {
+      return { error: 'Kolom order tidak diizinkan untuk tabel ini.' };
+    }
+    order = query.order;
+  }
+
+  let ascending = true;
+  if (query.ascending !== undefined) {
+    if (query.ascending === 'true') ascending = true;
+    else if (query.ascending === 'false') ascending = false;
+    else return { error: 'Parameter ascending harus true atau false.' };
+  }
+
+  let limit = rule.defaultLimit;
+  if (query.limit !== undefined) {
+    if (typeof query.limit !== 'string' || !/^\d+$/.test(query.limit)) {
+      return { error: 'Parameter limit harus bilangan bulat positif.' };
+    }
+    limit = Number(query.limit);
+    if (limit < 1) {
+      return { error: 'Parameter limit harus bilangan bulat positif.' };
+    }
+    limit = Math.min(limit, rule.maxLimit);
+  }
+
+  const hasFilterField = query.filterField !== undefined;
+  const hasFilterValue = query.filterValue !== undefined;
+  if (hasFilterField !== hasFilterValue) {
+    return { error: 'filterField dan filterValue harus dikirim bersamaan.' };
+  }
+
+  let filterField = null;
+  let filterValue = null;
+  if (hasFilterField) {
+    if (typeof query.filterField !== 'string' || !rule.filter.includes(query.filterField)) {
+      return { error: 'Kolom filter tidak diizinkan untuk tabel ini.' };
+    }
+    if (typeof query.filterValue !== 'string' || !query.filterValue.trim() || query.filterValue.length > 200) {
+      return { error: 'Nilai filter tidak valid atau terlalu panjang.' };
+    }
+    filterField = query.filterField;
+    filterValue = query.filterValue.trim();
+  }
+
+  let ilike = false;
+  if (query.ilike !== undefined) {
+    if (query.ilike === 'true') ilike = true;
+    else if (query.ilike === 'false') ilike = false;
+    else return { error: 'Parameter ilike harus true atau false.' };
+  }
+  if (ilike && (!filterField || filterField === 'id')) {
+    return { error: 'Filter ilike hanya boleh untuk kolom teks yang diizinkan.' };
+  }
+
+  const parseBooleanParam = (value, label) => {
+    if (value === undefined) return false;
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    throw new Error(`Parameter ${label} harus true atau false.`);
+  };
+
+  let single = false;
+  let maybeSingle = false;
+  try {
+    single = parseBooleanParam(query.single, 'single');
+    maybeSingle = parseBooleanParam(query.maybeSingle, 'maybeSingle');
+  } catch (err) {
+    return { error: err.message };
+  }
+  if (single && maybeSingle) {
+    return { error: 'Parameter single dan maybeSingle tidak boleh dipakai bersamaan.' };
+  }
+
+  return {
+    options: {
+      selectFields,
+      order,
+      ascending,
+      limit,
+      filterField,
+      filterValue,
+      ilike,
+      single,
+      maybeSingle
+    }
+  };
+}
+
+function projectDbRecord(record, fields) {
+  if (!isPlainObject(record)) return record;
+  const projected = {};
+  for (const field of fields) {
+    if (Object.prototype.hasOwnProperty.call(record, field)) {
+      projected[field] = record[field];
+    }
+  }
+  return projected;
+}
+
+function escapeLikePattern(value) {
+  return String(value).replace(/[%_\\]/g, '\\$&');
+}
+
+function validateDbMatch(cleanTable, match) {
+  const rule = DB_TABLE_RULES[cleanTable];
+  if (!isPlainObject(match)) {
+    return { error: 'Kriteria match harus berupa objek.' };
+  }
+
+  const entries = Object.entries(match);
+  if (entries.length !== 1) {
+    return { error: 'Kriteria match wajib tepat satu kolom identitas.' };
+  }
+
+  const [field, rawValue] = entries[0];
+  if (!rule.filter.includes(field)) {
+    return { error: 'Kolom match tidak diizinkan untuk tabel ini.' };
+  }
+  if (typeof rawValue !== 'string' && typeof rawValue !== 'number') {
+    return { error: 'Nilai match tidak valid.' };
+  }
+
+  const value = typeof rawValue === 'string' ? rawValue.trim() : rawValue;
+  if (value === '' || String(value).length > 200) {
+    return { error: 'Nilai match tidak valid atau terlalu panjang.' };
+  }
+
+  return { field, value };
+}
+
+function getDbMatchFromRequest(req) {
+  if (isPlainObject(req.body?.match) && Object.keys(req.body.match).length > 0) {
+    return req.body.match;
+  }
+  if (req.query?.id !== undefined) return { id: req.query.id };
+  if (req.query?.username !== undefined) return { username: req.query.username };
+  if (req.body?.id !== undefined) return { id: req.body.id };
+  if (req.body?.username !== undefined) return { username: req.body.username };
+  return {};
+}
+
+function validateDbString(value, label, maxLength, required = true) {
+  if (value === undefined || value === null) {
+    return required ? { error: `${label} wajib diisi.` } : { value: undefined };
+  }
+  if (typeof value !== 'string') {
+    return { error: `${label} harus berupa teks.` };
+  }
+  const clean = value.trim();
+  if (required && !clean) {
+    return { error: `${label} wajib diisi.` };
+  }
+  if (clean.length > maxLength) {
+    return { error: `${label} terlalu panjang.` };
+  }
+  return { value: clean };
+}
+
+function rejectUnknownDbFields(record, allowedFields) {
+  const unknownFields = Object.keys(record).filter(field => !allowedFields.includes(field));
+  return unknownFields.length > 0
+    ? { error: 'Ada kolom yang tidak diizinkan untuk tabel ini.' }
+    : null;
+}
+
+function normalizeDbImages(value) {
+  if (value === undefined) return { value: [] };
+
+  let images = value;
+  if (typeof images === 'string') {
+    try {
+      images = JSON.parse(images);
+    } catch (e) {
+      images = [images];
+    }
+  }
+
+  if (!Array.isArray(images) || images.length > 20) {
+    return { error: 'Daftar gambar tidak valid atau terlalu banyak.' };
+  }
+  if (images.some(image => typeof image !== 'string' || image.length > 2500000)) {
+    return { error: 'Ada gambar yang tidak valid atau terlalu besar.' };
+  }
+
+  return { value: images };
+}
+
+function sanitizeWaLeadRecord(record, auth) {
+  if (!isPlainObject(record)) {
+    return { error: 'Data lead harus berupa objek.' };
+  }
+
+  const unknownError = rejectUnknownDbFields(
+    record,
+    ['member_name', 'talent_name', 'service', 'reference']
+  );
+  if (unknownError) return unknownError;
+
+  let memberName;
+  if (auth.role === 'member') {
+    memberName = String(auth.user?.name || auth.user?.username || '').trim();
+    if (!memberName || memberName.length > 100) {
+      return { error: 'Nama member pada sesi tidak valid.' };
+    }
+  } else {
+    const memberNameResult = validateDbString(record.member_name, 'Nama member', 100);
+    if (memberNameResult.error) return memberNameResult;
+    memberName = memberNameResult.value;
+  }
+
+  const talentName = validateDbString(record.talent_name, 'Nama talent', 150);
+  if (talentName.error) return talentName;
+  const service = validateDbString(record.service, 'Layanan', 150);
+  if (service.error) return service;
+  const reference = validateDbString(record.reference, 'Referensi/catatan', 500);
+  if (reference.error) return reference;
+
+  return {
+    record: {
+      member_name: memberName,
+      talent_name: talentName.value,
+      service: service.value,
+      reference: reference.value
+    }
+  };
+}
+
+function sanitizeDbInsertRecord(cleanTable, record, auth) {
+  if (!isPlainObject(record)) {
+    return { error: 'Setiap record harus berupa objek.' };
+  }
+
+  if (cleanTable === 'wa_leads') {
+    return sanitizeWaLeadRecord(record, auth);
+  }
+
+  if (cleanTable === 'freelancers') {
+    const unknownError = rejectUnknownDbFields(
+      record,
+      ['name', 'location', 'status', 'service', 'description', 'images']
+    );
+    if (unknownError) return unknownError;
+
+    const name = validateDbString(record.name, 'Nama talent', 150);
+    if (name.error) return name;
+    const location = validateDbString(record.location ?? '-', 'Lokasi', 150);
+    if (location.error) return location;
+    const status = validateDbString(record.status ?? 'Available', 'Status', 50);
+    if (status.error) return status;
+    const service = validateDbString(record.service ?? '-', 'Layanan', 150);
+    if (service.error) return service;
+    const description = validateDbString(record.description ?? '', 'Deskripsi', 5000, false);
+    if (description.error) return description;
+    const images = normalizeDbImages(record.images);
+    if (images.error) return images;
+
+    return {
+      record: {
+        name: name.value,
+        location: location.value,
+        status: status.value,
+        service: service.value,
+        description: description.value || '',
+        images: images.value
+      }
+    };
+  }
+
+  if (cleanTable === 'members') {
+    const unknownError = rejectUnknownDbFields(record, ['username', 'name']);
+    if (unknownError) return unknownError;
+
+    const username = validateDbString(record.username, 'Username member', 100);
+    if (username.error) return username;
+    const name = validateDbString(record.name ?? username.value, 'Nama member', 100);
+    if (name.error) return name;
+
+    return { record: { username: username.value, name: name.value } };
+  }
+
+  return { error: 'Insert langsung ke tabel ini tidak diizinkan.' };
+}
+
+function sanitizeDbUpdateData(cleanTable, data) {
+  if (!isPlainObject(data) || Object.keys(data).length === 0) {
+    return { error: 'Data pembaruan wajib berupa objek dan tidak boleh kosong.' };
+  }
+
+  const fieldRules = {
+    freelancers: {
+      name: ['Nama talent', 150],
+      location: ['Lokasi', 150],
+      status: ['Status', 50],
+      service: ['Layanan', 150],
+      description: ['Deskripsi', 5000]
+    },
+    members: {
+      username: ['Username member', 100],
+      name: ['Nama member', 100]
+    },
+    admin_config: {
+      wa_number: ['Nomor WhatsApp', 20]
+    },
+    wa_leads: {
+      member_name: ['Nama member', 100],
+      talent_name: ['Nama talent', 150],
+      service: ['Layanan', 150],
+      reference: ['Referensi/catatan', 500]
+    }
+  };
+
+  const rules = fieldRules[cleanTable];
+  if (!rules) {
+    return { error: 'Update langsung ke tabel ini tidak diizinkan.' };
+  }
+
+  const allowedFields = cleanTable === 'freelancers'
+    ? [...Object.keys(rules), 'images']
+    : Object.keys(rules);
+  const unknownError = rejectUnknownDbFields(data, allowedFields);
+  if (unknownError) return unknownError;
+
+  const sanitized = {};
+  for (const [field, [label, maxLength]] of Object.entries(rules)) {
+    if (data[field] === undefined) continue;
+    const result = validateDbString(data[field], label, maxLength, field !== 'description');
+    if (result.error) return result;
+    sanitized[field] = result.value || '';
+  }
+
+  if (cleanTable === 'admin_config' && sanitized.wa_number !== undefined) {
+    sanitized.wa_number = sanitized.wa_number.replace(/[^0-9]/g, '');
+    if (sanitized.wa_number.length < 8 || sanitized.wa_number.length > 20) {
+      return { error: 'Nomor WhatsApp tidak valid.' };
+    }
+  }
+
+  if (cleanTable === 'freelancers' && data.images !== undefined) {
+    const images = normalizeDbImages(data.images);
+    if (images.error) return images;
+    sanitized.images = images.value;
+  }
+
+  if (Object.keys(sanitized).length === 0) {
+    return { error: 'Tidak ada kolom valid yang dapat diperbarui.' };
+  }
+
+  return { data: sanitized };
 }
 
 // 1. GET /api/db/data & GET /api/db/:table
@@ -1250,75 +2011,77 @@ async function handleDbSelect(req, res) {
     }
 
     const cleanTable = table.toLowerCase();
+    const rule = DB_TABLE_RULES[cleanTable];
+    const auth = rule.readAccess === 'member'
+      ? await verifyAnyAuth(req)
+      : await verifyAdminAuth(req);
 
-    // Proteksi: Tabel 'admins' dan 'wa_leads' memerlukan otorisasi admin untuk membaca
-    if (cleanTable === 'admins' || cleanTable === 'wa_leads') {
-      const auth = await verifyAdminAuth(req);
-      if (!auth) {
-        return res.status(401).json({ data: null, error: { message: 'Akses ditolak: Sesi admin aktif diperlukan untuk membaca data ini.' } });
-      }
+    if (!auth) {
+      return res.status(401).json({
+        data: null,
+        error: {
+          message: rule.readAccess === 'member'
+            ? 'Akses ditolak: Sesi member atau admin aktif diperlukan.'
+            : 'Akses ditolak: Sesi admin aktif diperlukan untuk membaca data ini.'
+        }
+      });
     }
+
+    const parsedOptions = parseDbSelectOptions(req, cleanTable);
+    if (parsedOptions.error) {
+      return res.status(400).json({ data: null, error: { message: parsedOptions.error } });
+    }
+    const options = parsedOptions.options;
 
     const sb = getSupabaseClient();
     if (!sb) {
       let list = [...(mockStore[cleanTable] || [])];
-      if (req.query.filterField && req.query.filterValue !== undefined) {
-        const fField = req.query.filterField;
-        const fVal = String(req.query.filterValue).toLowerCase();
+
+      if (options.filterField) {
+        const filterValue = options.filterValue.toLowerCase();
         list = list.filter(item => {
-          const val = String(item[fField] ?? '').toLowerCase();
-          return req.query.ilike === 'true' ? val.includes(fVal) : val === fVal;
+          const value = String(item[options.filterField] ?? '').toLowerCase();
+          return options.ilike ? value.includes(filterValue) : value === filterValue;
         });
       }
-      if (req.query.order) {
-        const orderCol = req.query.order;
-        const ascending = req.query.ascending === 'true';
+
+      if (options.order) {
         list.sort((a, b) => {
-          if (a[orderCol] < b[orderCol]) return ascending ? -1 : 1;
-          if (a[orderCol] > b[orderCol]) return ascending ? 1 : -1;
-          return 0;
+          const aValue = a[options.order];
+          const bValue = b[options.order];
+          if (aValue === bValue) return 0;
+          if (aValue === undefined || aValue === null) return 1;
+          if (bValue === undefined || bValue === null) return -1;
+          const comparison = aValue < bValue ? -1 : 1;
+          return options.ascending ? comparison : -comparison;
         });
       }
-      if (req.query.limit) {
-        const limitNum = parseInt(req.query.limit, 10);
-        if (!isNaN(limitNum) && limitNum > 0) {
-          list = list.slice(0, limitNum);
-        }
-      }
-      if (req.query.single === 'true') {
-        return res.json({ data: list[0] || null, error: null });
-      }
-      if (req.query.maybeSingle === 'true') {
+
+      list = list
+        .slice(0, options.limit)
+        .map(record => projectDbRecord(record, options.selectFields));
+
+      if (options.single || options.maybeSingle) {
         return res.json({ data: list[0] || null, error: null });
       }
       return res.json({ data: list, error: null });
     }
 
-    const selectFields = req.query.select || '*';
-    let query = sb.from(cleanTable).select(selectFields);
+    let query = sb.from(cleanTable).select(options.selectFields.join(','));
 
-    if (req.query.order) {
-      const ascending = req.query.ascending === 'true';
-      query = query.order(req.query.order, { ascending });
-    }
-
-    if (req.query.limit) {
-      const limitNum = parseInt(req.query.limit, 10);
-      if (!isNaN(limitNum) && limitNum > 0) {
-        query = query.limit(limitNum);
-      }
-    }
-
-    // Filter query kolom
-    if (req.query.filterField && req.query.filterValue !== undefined) {
-      if (req.query.ilike === 'true') {
-        query = query.ilike(req.query.filterField, req.query.filterValue);
+    if (options.filterField) {
+      if (options.ilike) {
+        query = query.ilike(options.filterField, escapeLikePattern(options.filterValue));
       } else {
-        query = query.eq(req.query.filterField, req.query.filterValue);
+        query = query.eq(options.filterField, options.filterValue);
       }
     }
+    if (options.order) {
+      query = query.order(options.order, { ascending: options.ascending });
+    }
+    query = query.limit(options.limit);
 
-    if (req.query.single === 'true') {
+    if (options.single) {
       const { data, error } = await query.single();
       if (error) {
         return res.status(200).json({ data: null, error: { message: error.message, code: error.code } });
@@ -1326,7 +2089,7 @@ async function handleDbSelect(req, res) {
       return res.json({ data, error: null });
     }
 
-    if (req.query.maybeSingle === 'true') {
+    if (options.maybeSingle) {
       const { data, error } = await query.maybeSingle();
       if (error) {
         return res.status(200).json({ data: null, error: { message: error.message, code: error.code } });
@@ -1352,125 +2115,89 @@ app.get('/api/db/:table', handleDbSelect);
 // 2. POST /api/db/data & POST /api/db/:table
 async function handleDbInsert(req, res) {
   try {
-    const table = req.params.table || req.body.table;
+    const table = req.params.table || req.body?.table;
     if (!isValidTable(table)) {
       return res.status(400).json({ data: null, error: { message: `Tabel "${table}" tidak valid.` } });
     }
 
     const cleanTable = table.toLowerCase();
+    const auth = cleanTable === 'wa_leads'
+      ? await verifyAnyAuth(req)
+      : await verifyAdminAuth(req);
 
-    // Proteksi: Semua mutasi WAJIB admin, KECUALI 'wa_leads' (lead tracking pengunjung/member saat klik WhatsApp)
-    if (cleanTable !== 'wa_leads') {
-      const auth = await verifyAdminAuth(req);
-      if (!auth) {
-        return res.status(401).json({ data: null, error: { message: 'Akses ditolak: Sesi admin aktif diperlukan untuk menambah data.' } });
-      }
+    if (!auth) {
+      return res.status(401).json({
+        data: null,
+        error: {
+          message: cleanTable === 'wa_leads'
+            ? 'Akses ditolak: Sesi member atau admin aktif diperlukan untuk mencatat lead.'
+            : 'Akses ditolak: Sesi admin aktif diperlukan untuk menambah data.'
+        }
+      });
     }
 
-    let insertData = req.body.data !== undefined ? req.body.data : req.body;
-    if (insertData && typeof insertData === 'object' && insertData.table) {
-      const { table: _, ...rest } = insertData;
+    if (cleanTable === 'admins' || cleanTable === 'admin_config') {
+      return res.status(403).json({
+        data: null,
+        error: { message: 'Insert langsung ke tabel ini tidak diizinkan. Gunakan endpoint pengelolaan khusus.' }
+      });
+    }
+
+    let insertData = req.body?.data !== undefined ? req.body.data : req.body;
+    if (isPlainObject(insertData) && insertData.table) {
+      const { table: _table, ...rest } = insertData;
       insertData = rest;
     }
 
-    let records = Array.isArray(insertData) ? insertData : [insertData];
+    const rawRecords = Array.isArray(insertData) ? insertData : [insertData];
+    if (cleanTable === 'wa_leads' && rawRecords.length !== 1) {
+      return res.status(400).json({
+        data: null,
+        error: { message: 'Lead WhatsApp hanya boleh dikirim satu record per request.' }
+      });
+    }
+    if (rawRecords.length === 0 || rawRecords.length > 20) {
+      return res.status(400).json({
+        data: null,
+        error: { message: 'Jumlah record tidak valid atau terlalu banyak.' }
+      });
+    }
+
+    let records = [];
+    for (const rawRecord of rawRecords) {
+      const sanitized = sanitizeDbInsertRecord(cleanTable, rawRecord, auth);
+      if (sanitized.error) {
+        return res.status(400).json({ data: null, error: { message: sanitized.error } });
+      }
+      records.push(sanitized.record);
+    }
 
     const sb = getSupabaseClient();
     if (!sb) {
-      if (cleanTable === 'wa_leads') {
-        records = records.map(r => ({
-          id: Date.now() + Math.floor(Math.random() * 1000),
-          member_name: String(r.member_name || 'Member').trim(),
-          talent_name: String(r.talent_name || 'Talent').trim(),
-          service: String(r.service || '-').trim(),
-          reference: String(r.reference || 'Katalog Talent').trim(),
-          created_at: new Date().toISOString()
-        }));
-      } else if (cleanTable === 'freelancers') {
-        records = records.map(r => {
-          let imgs = r.images;
-          if (typeof imgs === 'string') {
-            try { imgs = JSON.parse(imgs); } catch(e) { imgs = [imgs]; }
-          }
-          const imgList = Array.isArray(imgs) ? imgs : (imgs ? [imgs] : []);
-          return {
-            id: r.id || (Date.now() + Math.floor(Math.random() * 1000)),
-            name: String(r.name || 'Tanpa Nama').trim(),
-            location: String(r.location || '-').trim(),
-            status: String(r.status || 'Available').trim(),
-            service: String(r.service || '-').trim(),
-            description: String(r.description || '').trim(),
-            images: imgList,
-            created_at: new Date().toISOString()
-          };
-        });
-      } else if (cleanTable === 'members') {
-        records = records.map(r => ({
-          id: r.id || (Date.now() + Math.floor(Math.random() * 1000)),
-          username: String(r.username || '').trim(),
-          name: String(r.name || r.username || '').trim(),
-          created_at: new Date().toISOString()
-        })).filter(r => r.username.length > 0);
-      } else {
-        records = records.map(r => ({
-          id: r.id || (Date.now() + Math.floor(Math.random() * 1000)),
-          ...r,
-          created_at: r.created_at || new Date().toISOString()
-        }));
-      }
+      records = records.map(record => ({
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        ...record,
+        created_at: new Date().toISOString()
+      }));
       if (!mockStore[cleanTable]) mockStore[cleanTable] = [];
-      records.forEach(rec => mockStore[cleanTable].push(rec));
-      return res.json({ data: records, error: null });
+      records.forEach(record => mockStore[cleanTable].push(record));
+      return res.json({
+        data: records.map(record => projectDbRecord(record, DB_TABLE_RULES[cleanTable].select)),
+        error: null
+      });
     }
 
-    // Sanitasi terstruktur sesuai skema kolom database Supabase
-    if (cleanTable === 'wa_leads') {
-      records = records.map(r => ({
-        member_name: String(r.member_name || 'Member').trim(),
-        talent_name: String(r.talent_name || 'Talent').trim(),
-        service: String(r.service || '-').trim(),
-        reference: String(r.reference || 'Katalog Talent').trim()
-      }));
-    } else if (cleanTable === 'freelancers') {
-      records = await Promise.all(records.map(async r => {
-        let imgs = r.images;
-        if (typeof imgs === 'string') {
-          try { imgs = JSON.parse(imgs); } catch(e) { imgs = [imgs]; }
-        }
-        const imgList = Array.isArray(imgs) ? imgs : (imgs ? [imgs] : []);
-        const storageUrls = await processFreelancerImagesForStorage(imgList, sb);
-        return {
-          name: String(r.name || 'Tanpa Nama').trim(),
-          location: String(r.location || '-').trim(),
-          status: String(r.status || 'Available').trim(),
-          service: String(r.service || '-').trim(),
-          description: String(r.description || '').trim(),
-          images: storageUrls
-        };
-      }));
-    } else if (cleanTable === 'members') {
-      records = records.map(r => ({
-        username: String(r.username || '').trim(),
-        name: String(r.name || r.username || '').trim()
-      })).filter(r => r.username.length > 0);
+    if (cleanTable === 'freelancers') {
+      records = await Promise.all(records.map(async record => ({
+        ...record,
+        images: await processFreelancerImagesForStorage(record.images, sb)
+      })));
     }
 
-    let { data, error } = await sb.from(cleanTable).insert(records).select();
-
-    // Fallback otomatis jika ada error schema cache Supabase
-    if (error && error.code === 'PGRST204' && cleanTable === 'wa_leads') {
-      const sanitized = records.map(({ status, ...keep }) => keep);
-      const retry = await sb.from(cleanTable).insert(sanitized).select();
-      data = retry.data;
-      error = retry.error;
-    }
-
-    if (error && error.code === 'PGRST204' && cleanTable === 'members') {
-      const sanitized = records.map(({ name, ...keep }) => keep);
-      const retry = await sb.from(cleanTable).insert(sanitized).select();
-      data = retry.data;
-      error = retry.error;
-    }
+    const { data, error } = await sb
+      .from(cleanTable)
+      .insert(records)
+      .select(DB_TABLE_RULES[cleanTable].select.join(','));
 
     if (error) {
       return res.status(400).json({ data: null, error: { message: error.message, code: error.code } });
@@ -1489,27 +2216,53 @@ app.post('/api/db/:table', checkWaLeadsRateLimit, handleDbInsert);
 // 3. PUT /api/db/data & PUT /api/db/:table
 async function handleDbUpdate(req, res) {
   try {
-    const table = req.params.table || req.body.table;
+    const table = req.params.table || req.body?.table;
     if (!isValidTable(table)) {
       return res.status(400).json({ data: null, error: { message: `Tabel "${table}" tidak valid.` } });
     }
 
-    // WAJIB LINDUNGI: Mutasi PUT hanya untuk admin terotentikasi
     const auth = await verifyAdminAuth(req);
     if (!auth) {
       return res.status(401).json({ data: null, error: { message: 'Akses ditolak: Sesi admin aktif diperlukan untuk memperbarui data.' } });
     }
 
     const cleanTable = table.toLowerCase();
-    let updateData = req.body.data !== undefined ? req.body.data : req.body;
-    const match = req.body.match || {};
-    const upsert = req.body.upsert === true;
+    if (cleanTable === 'admins') {
+      return res.status(403).json({
+        data: null,
+        error: { message: 'Update langsung ke tabel admins tidak diizinkan. Gunakan endpoint pengelolaan admin.' }
+      });
+    }
+    if (req.body?.upsert === true) {
+      return res.status(400).json({
+        data: null,
+        error: { message: 'Upsert melalui proxy database tidak diizinkan.' }
+      });
+    }
+    if (req.body?.ilike === true) {
+      return res.status(400).json({
+        data: null,
+        error: { message: 'Match ilike untuk update tidak diizinkan.' }
+      });
+    }
+
+    const matchResult = validateDbMatch(cleanTable, getDbMatchFromRequest(req));
+    if (matchResult.error) {
+      return res.status(400).json({ data: null, error: { message: matchResult.error } });
+    }
+
+    const rawUpdateData = req.body?.data !== undefined ? req.body.data : req.body;
+    const sanitized = sanitizeDbUpdateData(cleanTable, rawUpdateData);
+    if (sanitized.error) {
+      return res.status(400).json({ data: null, error: { message: sanitized.error } });
+    }
+    let updateData = sanitized.data;
 
     const sb = getSupabaseClient();
     if (!sb) {
       if (cleanTable === 'admin_config') {
         if (updateData.wa_number) {
-          appWaNumber = String(updateData.wa_number).trim();
+          appWaNumber = updateData.wa_number;
           if (mockStore.admin_config[0]) {
             mockStore.admin_config[0].wa_number = appWaNumber;
             mockStore.admin_config[0].updated_at = new Date().toISOString();
@@ -1518,113 +2271,66 @@ async function handleDbUpdate(req, res) {
         return res.json({ data: [{ id: 1, wa_number: appWaNumber }], error: null });
       }
 
-      if (cleanTable === 'freelancers' && updateData && typeof updateData === 'object' && updateData.images) {
-        let imgs = updateData.images;
-        if (typeof imgs === 'string') {
-          try { imgs = JSON.parse(imgs); } catch(e) { imgs = [imgs]; }
-        }
-        updateData.images = Array.isArray(imgs) ? imgs : [imgs];
-      }
-
       const targetList = mockStore[cleanTable] || [];
-      let updatedList = [];
+      const updatedList = [];
       for (let i = 0; i < targetList.length; i++) {
         const item = targetList[i];
-        let matches = false;
-        if (match && typeof match === 'object' && Object.keys(match).length > 0) {
-          matches = Object.entries(match).every(([k, v]) => String(item[k]).toLowerCase() === String(v).toLowerCase());
-        } else if (req.query.id) {
-          matches = String(item.id) === String(req.query.id);
-        }
-        if (matches) {
+        if (String(item[matchResult.field]) === String(matchResult.value)) {
           targetList[i] = { ...item, ...updateData, updated_at: new Date().toISOString() };
-          updatedList.push(targetList[i]);
+          updatedList.push(projectDbRecord(targetList[i], DB_TABLE_RULES[cleanTable].select));
         }
-      }
-      if (updatedList.length === 0 && upsert) {
-        const newRec = { ...updateData, id: updateData.id || Date.now(), created_at: new Date().toISOString() };
-        targetList.push(newRec);
-        updatedList.push(newRec);
       }
       return res.json({ data: updatedList, error: null });
     }
 
-    // Sanitasi field updateData untuk freelancers dan simpan ke Supabase Storage
-    if (cleanTable === 'freelancers' && updateData && typeof updateData === 'object') {
-      if (updateData.images) {
-        if (typeof updateData.images === 'string') {
-          try { updateData.images = JSON.parse(updateData.images); } catch(e) { updateData.images = [updateData.images]; }
-        }
-        if (!Array.isArray(updateData.images)) {
-          updateData.images = [updateData.images];
-        }
-        updateData.images = await processFreelancerImagesForStorage(updateData.images, sb);
+    if (cleanTable === 'freelancers' && updateData.images) {
+      const storageUrls = await processFreelancerImagesForStorage(updateData.images, sb);
 
-        // Hapus foto lama dari Supabase Storage yang tidak lagi digunakan setelah edit
-        const targetId = (match && match.id) || req.query.id;
-        if (targetId) {
-          try {
-            const queryId = (!isNaN(Number(targetId)) && String(Number(targetId)) === String(targetId).trim()) ? Number(targetId) : targetId;
-            const { data: oldRow } = await sb.from('freelancers').select('images').eq('id', queryId).maybeSingle();
-            if (oldRow && oldRow.images) {
-              let oldImgs = oldRow.images;
-              if (typeof oldImgs === 'string') {
-                try { oldImgs = JSON.parse(oldImgs); } catch (e) { oldImgs = [oldImgs]; }
-              }
-              if (Array.isArray(oldImgs)) {
-                const currentImgs = Array.isArray(updateData.images) ? updateData.images : [];
-                const toRemove = [];
-                for (const oldUrl of oldImgs) {
-                  if (typeof oldUrl === 'string' && oldUrl.includes('/freelancer-images/') && !currentImgs.includes(oldUrl)) {
-                    const parts = oldUrl.split('/freelancer-images/');
-                    if (parts[1]) {
-                      const cleanFilename = decodeURIComponent(parts[1].split('?')[0]);
-                      if (cleanFilename) toRemove.push(cleanFilename);
-                    }
-                  }
-                }
-                if (toRemove.length > 0) {
-                  console.log('[STORAGE] Menghapus foto lama yang diganti:', toRemove);
-                  await sb.storage.from('freelancer-images').remove(toRemove);
+      try {
+        const { data: oldRow } = await sb
+          .from('freelancers')
+          .select('images')
+          .eq(matchResult.field, matchResult.value)
+          .maybeSingle();
+
+        if (oldRow?.images) {
+          let oldImages = oldRow.images;
+          if (typeof oldImages === 'string') {
+            try { oldImages = JSON.parse(oldImages); } catch (e) { oldImages = [oldImages]; }
+          }
+          if (Array.isArray(oldImages)) {
+            const toRemove = [];
+            for (const oldUrl of oldImages) {
+              if (
+                typeof oldUrl === 'string' &&
+                oldUrl.includes('/freelancer-images/') &&
+                !storageUrls.includes(oldUrl)
+              ) {
+                const parts = oldUrl.split('/freelancer-images/');
+                if (parts[1]) {
+                  const cleanFilename = decodeURIComponent(parts[1].split('?')[0]);
+                  if (cleanFilename) toRemove.push(cleanFilename);
                 }
               }
             }
-          } catch (cleanErr) {
-            console.warn('[STORAGE] Peringatan pembersihan foto lama:', cleanErr.message);
+            if (toRemove.length > 0) {
+              await sb.storage.from('freelancer-images').remove(toRemove);
+            }
           }
         }
+      } catch (cleanErr) {
+        console.warn('[STORAGE] Peringatan pembersihan foto lama:', cleanErr.message);
       }
+
+      updateData = { ...updateData, images: storageUrls };
     }
 
-    if (upsert) {
-      const { data, error } = await sb.from(cleanTable).upsert(updateData).select();
-      if (error) {
-        return res.status(400).json({ data: null, error: { message: error.message, code: error.code } });
-      }
-      return res.json({ data, error: null });
-    }
+    const { data, error } = await sb
+      .from(cleanTable)
+      .update(updateData)
+      .eq(matchResult.field, matchResult.value)
+      .select(DB_TABLE_RULES[cleanTable].select.join(','));
 
-    let query = sb.from(cleanTable).update(updateData);
-    if (match && typeof match === 'object' && Object.keys(match).length > 0) {
-      for (const [col, val] of Object.entries(match)) {
-        let cleanVal = val;
-        if (col === 'id' && typeof val === 'string' && !isNaN(Number(val)) && String(Number(val)) === val.trim()) {
-          cleanVal = Number(val);
-        }
-        if (req.body.ilike === true) {
-          query = query.ilike(col, cleanVal);
-        } else {
-          query = query.eq(col, cleanVal);
-        }
-      }
-    } else if (req.query.id) {
-      const cleanId = (!isNaN(Number(req.query.id)) && String(Number(req.query.id)) === String(req.query.id).trim()) ? Number(req.query.id) : req.query.id;
-      query = query.eq('id', cleanId);
-    } else {
-      return res.status(400).json({ data: null, error: { message: 'Kriteria match / filter identitas data wajib ditentukan.' } });
-    }
-
-    const { data, error } = await query.select();
     if (error) {
       return res.status(400).json({ data: null, error: { message: error.message, code: error.code } });
     }
@@ -1647,48 +2353,52 @@ async function handleDbDelete(req, res) {
       return res.status(400).json({ success: false, error: { message: `Tabel "${table}" tidak valid.` } });
     }
 
-    // WAJIB LINDUNGI: Mutasi DELETE hanya untuk admin terotentikasi
     const auth = await verifyAdminAuth(req);
     if (!auth) {
       return res.status(401).json({ success: false, error: { message: 'Akses ditolak: Sesi admin aktif diperlukan untuk menghapus data.' } });
     }
 
     const cleanTable = table.toLowerCase();
-    const match = req.body?.match || {};
-    const id = req.query?.id || req.body?.id || match.id;
-    const username = req.query?.username || req.body?.username || match.username;
+    if (cleanTable === 'admins' || cleanTable === 'admin_config') {
+      return res.status(403).json({
+        success: false,
+        error: { message: 'Hapus langsung dari tabel ini tidak diizinkan. Gunakan endpoint pengelolaan khusus.' }
+      });
+    }
+
+    const matchResult = validateDbMatch(cleanTable, getDbMatchFromRequest(req));
+    if (matchResult.error) {
+      return res.status(400).json({ success: false, error: { message: matchResult.error } });
+    }
 
     const sb = getSupabaseClient();
     if (!sb) {
       if (cleanTable in mockStore) {
-        mockStore[cleanTable] = mockStore[cleanTable].filter(item => {
-          if (id && String(item.id) === String(id)) return false;
-          if (username && String(item.username).toLowerCase() === String(username).toLowerCase()) return false;
-          if (match && Object.keys(match).length > 0) {
-            const allMatch = Object.entries(match).every(([k, v]) => String(item[k]).toLowerCase() === String(v).toLowerCase());
-            if (allMatch) return false;
-          }
-          return true;
-        });
+        mockStore[cleanTable] = mockStore[cleanTable].filter(item =>
+          String(item[matchResult.field]) !== String(matchResult.value)
+        );
       }
       return res.json({ success: true, error: null });
     }
 
-    // Jika menghapus talent di freelancers, hapus juga file foto dari Supabase Storage bucket 'freelancer-images' jika ada
-    if (cleanTable === 'freelancers' && id) {
+    if (cleanTable === 'freelancers' && matchResult.field === 'id') {
       try {
-        const queryId = (!isNaN(Number(id)) && String(Number(id)) === String(id).trim()) ? Number(id) : id;
-        const { data: row } = await sb.from('freelancers').select('images').eq('id', queryId).maybeSingle();
-        if (row && row.images) {
-          let imgs = row.images;
-          if (typeof imgs === 'string') {
-            try { imgs = JSON.parse(imgs); } catch (e) { imgs = [imgs]; }
+        const { data: row } = await sb
+          .from('freelancers')
+          .select('images')
+          .eq('id', matchResult.value)
+          .maybeSingle();
+
+        if (row?.images) {
+          let images = row.images;
+          if (typeof images === 'string') {
+            try { images = JSON.parse(images); } catch (e) { images = [images]; }
           }
-          if (Array.isArray(imgs)) {
+          if (Array.isArray(images)) {
             const filesToRemove = [];
-            for (const imgUrl of imgs) {
-              if (typeof imgUrl === 'string' && imgUrl.includes('/freelancer-images/')) {
-                const parts = imgUrl.split('/freelancer-images/');
+            for (const imageUrl of images) {
+              if (typeof imageUrl === 'string' && imageUrl.includes('/freelancer-images/')) {
+                const parts = imageUrl.split('/freelancer-images/');
                 if (parts[1]) {
                   const cleaned = decodeURIComponent(parts[1].split('?')[0]);
                   if (cleaned) filesToRemove.push(cleaned);
@@ -1696,7 +2406,6 @@ async function handleDbDelete(req, res) {
               }
             }
             if (filesToRemove.length > 0) {
-              console.log('[STORAGE] Menghapus file foto talent dari bucket freelancer-images:', filesToRemove);
               await sb.storage.from('freelancer-images').remove(filesToRemove);
             }
           }
@@ -1706,29 +2415,11 @@ async function handleDbDelete(req, res) {
       }
     }
 
-    let query = sb.from(cleanTable).delete();
-    if (match && typeof match === 'object' && Object.keys(match).length > 0) {
-      for (const [col, val] of Object.entries(match)) {
-        let cleanVal = val;
-        if (col === 'id' && typeof val === 'string' && !isNaN(Number(val)) && String(Number(val)) === val.trim()) {
-          cleanVal = Number(val);
-        }
-        if (col === 'username') {
-          query = query.ilike(col, String(cleanVal));
-        } else {
-          query = query.eq(col, cleanVal);
-        }
-      }
-    } else if (id) {
-      const cleanId = (!isNaN(Number(id)) && String(Number(id)) === String(id).trim()) ? Number(id) : id;
-      query = query.eq('id', cleanId);
-    } else if (username) {
-      query = query.ilike('username', String(username));
-    } else {
-      return res.status(400).json({ success: false, error: { message: 'Kriteria penghapusan data tidak ditemukan.' } });
-    }
+    const { error } = await sb
+      .from(cleanTable)
+      .delete()
+      .eq(matchResult.field, matchResult.value);
 
-    const { error } = await query;
     if (error) {
       return res.status(400).json({ success: false, error: { message: error.message, code: error.code } });
     }
