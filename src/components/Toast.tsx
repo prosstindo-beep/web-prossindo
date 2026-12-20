@@ -11,7 +11,7 @@ export const ToastContainer: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0">
+    <div className="safe-top-offset pointer-events-none fixed left-4 right-4 z-50 flex flex-col gap-2 sm:left-auto sm:w-full sm:max-w-sm" aria-live="polite">
       {toasts.map((t) => {
         let bgColor = 'bg-slate-900 text-white border-slate-800';
         let Icon = Info;
@@ -33,13 +33,14 @@ export const ToastContainer: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
             className={`pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-lg backdrop-blur-md transition-all duration-300 transform translate-y-0 ${bgColor}`}
           >
             <Icon className={`w-5 h-5 shrink-0 mt-0.5 ${iconColor}`} />
-            <div className="flex-1 text-xs font-medium leading-relaxed break-words">
+            <div className="flex-1 text-[13px] font-medium leading-relaxed break-words">
               {t.message}
             </div>
             <button
               onClick={() => onDismiss(t.id)}
-              className="text-slate-400 hover:text-white p-0.5 rounded transition-colors shrink-0"
+              className="-mr-2 -mt-2 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:text-white"
               title="Tutup"
+              aria-label="Tutup pemberitahuan"
             >
               <X className="w-4 h-4" />
             </button>

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Freelancer } from '../types';
+import talentPlaceholder from '../assets/talent-placeholder.svg';
 import { 
   ChevronLeft, 
   ChevronRight, 
@@ -40,18 +41,17 @@ export const DetailView: React.FC<DetailViewProps> = ({
   }
 
   if (imgList.length === 0) {
-    imgList = ['https://placehold.co/800x600/e2e8f0/64748b?text=Foto+Talenta'];
+    imgList = [talentPlaceholder];
   }
 
-  // Preload semua gambar talenta di background browser agar tidak ada jeda loading/layar kosong saat digeser
+  // Muat foto berikutnya saja agar hemat data di handphone.
   useEffect(() => {
     if (imgList.length > 1) {
-      imgList.forEach((src) => {
-        const img = new Image();
-        img.src = src;
-      });
+      const next = imgList[(currentImgIndex + 1) % imgList.length];
+      const img = new Image();
+      img.src = next;
     }
-  }, [imgList]);
+  }, [currentImgIndex, imgList]);
 
   // Touch Swipe Gesture State dengan Hardware Accelerated CSS Transform
   const [dragOffset, setDragOffset] = useState<number>(0);
@@ -140,17 +140,17 @@ export const DetailView: React.FC<DetailViewProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-200 font-bold text-xs shadow-xs transition-all active:scale-95"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3.5 py-2 bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-200 font-bold text-xs shadow-xs transition-all active:scale-95"
         >
           <ChevronLeft className="w-4 h-4" />
           <span>Kembali ke Katalog</span>
         </button>
       </div>
 
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-md overflow-hidden">
         {/* Gallery / Carousel Section dengan Hardware Acceleration & Real-time Smooth Slide */}
         <div 
-          className="relative w-full aspect-square bg-slate-100 overflow-hidden select-none touch-pan-y"
+          className="relative aspect-[4/3] w-full select-none overflow-hidden bg-slate-100 touch-pan-y sm:aspect-square"
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
@@ -175,7 +175,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                   alt={`${talent.name} - Foto ${idx + 1}`}
                   loading={idx === 0 ? 'eager' : 'lazy'}
                   decoding="async"
-                  className="w-full h-full object-cover pointer-events-none"
+                  className="pointer-events-none h-full w-full object-cover object-[center_30%]"
                 />
               </div>
             ))}
@@ -189,14 +189,14 @@ export const DetailView: React.FC<DetailViewProps> = ({
               }`}
             >
               {isAvailable ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-              {talent.status || 'Available'}
+              {isAvailable ? 'Tersedia' : 'Penuh'}
             </span>
           </div>
 
           {/* Lightbox Trigger */}
           <button
             onClick={() => onOpenLightbox(imgList, currentImgIndex)}
-            className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center backdrop-blur-sm transition-all shadow-md active:scale-95"
+            className="absolute right-3 top-3 z-10 flex h-11 w-11 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center backdrop-blur-sm transition-all shadow-md active:scale-95"
             title="Perbesar Foto"
           >
             <Maximize2 className="w-4 h-4" />
@@ -208,7 +208,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
               <button
                 type="button"
                 onClick={handlePrev}
-                className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-all shadow-lg active:scale-95 z-10"
+                className="absolute left-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-all shadow-lg active:scale-95 z-10"
                 title="Foto Sebelumnya"
               >
                 <ChevronLeft className="w-5 h-5" />
@@ -216,7 +216,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
               <button
                 type="button"
                 onClick={handleNext}
-                className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-all shadow-lg active:scale-95 z-10"
+                className="absolute right-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-all shadow-lg active:scale-95 z-10"
                 title="Foto Selanjutnya"
               >
                 <ChevronRight className="w-5 h-5" />
@@ -247,7 +247,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
         <div className="p-6 sm:p-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100">
             <div>
-              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
                 {talent.name}
               </h1>
               <div className="flex flex-wrap items-center gap-3 mt-2">
@@ -264,10 +264,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
             <button
               onClick={() => onContactWa(talent)}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#25D366] hover:bg-[#1EBE5D] text-white font-bold text-sm shadow-lg shadow-emerald-500/20 transition-all active:scale-[0.98] shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl min-h-12 bg-emerald-700 text-sm font-semibold text-white hover:bg-emerald-800 transition-all active:scale-[0.98] shrink-0"
             >
               <MessageCircle className="w-5 h-5" />
-              <span>Hubungi Admin WA</span>
+              <span>Hubungi admin via WhatsApp</span>
             </button>
           </div>
 
@@ -275,10 +275,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
           <div className="pt-6">
             <h3 className="font-extrabold text-slate-900 text-base mb-3 flex items-center gap-2">
               <FileText className="w-4 h-4 text-blue-600" />
-              <span>Deskripsi Talent</span>
+              <span>Deskripsi talent</span>
             </h3>
-            <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-line bg-slate-50/70 p-5 rounded-2xl border border-slate-100">
-              {talent.description || 'Belum ada deskripsi profil untuk talenta ini.'}
+            <div className="whitespace-pre-line break-words rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-700 sm:p-5">
+              {talent.description || 'Belum ada deskripsi profil untuk talent ini.'}
             </div>
           </div>
         </div>

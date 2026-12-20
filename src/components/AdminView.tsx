@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { AdminAccount, CurrentUser, Freelancer, Member, MemberLoginRequest, WaLead } from '../types';
+import talentPlaceholder from '../assets/talent-placeholder.svg';
 import { testWaConnectionApi } from '../api';
 import { 
   ShieldCheck, 
@@ -390,71 +391,56 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10 animate-fadeIn">
-      {/* Top Welcome & Stats Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-950 rounded-3xl p-6 sm:p-8 text-white shadow-xl shadow-slate-950/15">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+    <div className="animate-fadeIn mx-auto max-w-7xl space-y-6 px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 font-bold text-xs border border-blue-400/20 mb-3">
-              <ShieldCheck className="w-3.5 h-3.5 text-blue-400" />
-              <span>{isSuperAdmin ? 'SuperAdmin Workspace' : 'Admin Workspace'}</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Dashboard Manajemen PROSS INDO
+            <p className="text-sm font-semibold text-blue-700">
+              {isSuperAdmin ? 'SuperAdmin' : 'Admin'}
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
+              Dashboard PROSS INDO
             </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Kelola talent, member, dan lead WhatsApp.
+            </p>
           </div>
-
-          {/* Quick Stat Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-              <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
-                Total Talent
-              </span>
-              <span className="text-2xl sm:text-3xl font-black mt-1 block">
-                {freelancers.length}
-              </span>
+          <dl className="grid grid-cols-3 gap-3 text-left sm:min-w-[420px]">
+            <div className="rounded-xl bg-slate-50 p-3">
+              <dt className="text-xs font-semibold text-slate-500">Talent</dt>
+              <dd className="mt-1 text-2xl font-bold text-slate-900">{freelancers.length}</dd>
             </div>
-
-            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-              <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
-                'Total Member'
-              </span>
-              <span className="text-2xl sm:text-3xl font-black mt-1 block">
-                {members.length}
-              </span>
+            <div className="rounded-xl bg-slate-50 p-3">
+              <dt className="text-xs font-semibold text-slate-500">Member</dt>
+              <dd className="mt-1 text-2xl font-bold text-slate-900">{members.length}</dd>
             </div>
-
-            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10 col-span-2 sm:col-span-1">
-              <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
-                Total Leads WA
-              </span>
-              <span className="text-2xl sm:text-3xl font-black mt-1 block text-emerald-400">
-                {waLeads.length}
-              </span>
+            <div className="rounded-xl bg-slate-50 p-3">
+              <dt className="text-xs font-semibold text-slate-500">Lead WA</dt>
+              <dd className="mt-1 text-2xl font-bold text-slate-900">{waLeads.length}</dd>
             </div>
-          </div>
+          </dl>
         </div>
-      </div>
+      </section>
 
       {/* Menu cepat dashboard */}
-      <nav aria-label="Menu dashboard" className="sticky top-20 z-30 bg-white/95 backdrop-blur rounded-2xl border border-slate-200 shadow-sm p-2 flex gap-2 overflow-x-auto">
-        {isSuperAdmin && <a href="#persetujuan-member" className="shrink-0 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-black">Persetujuan Member</a>}
-        <a href="#kelola-member" className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black">Kelola Member</a>
-        {isSuperAdmin && <a href="#kelola-admin" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black">Kelola Admin</a>}
-        <a href="#kelola-talent" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Kelola Talent</a>
-        <a href="#lead-whatsapp" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Lead WhatsApp</a>
-        <a href="#akun-saya" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Akun Saya</a>
+      <nav aria-label="Menu dashboard" className="z-30 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 min-[430px]:grid-cols-3 sm:sticky sm:top-20 sm:flex sm:flex-wrap">
+        {isSuperAdmin && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-600 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member</a>}
+        <a href="#kelola-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Kelola Member</a>
+        {isSuperAdmin && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-900 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Kelola Admin</a>}
+        <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Kelola Talent</a>
+        <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Lead WhatsApp</a>
+        <a href="#akun-saya" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Akun Saya</a>
       </nav>
 
       {/* WhatsApp Configuration Bar */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
             <Phone className="w-6 h-6" />
           </div>
           <div>
             <h3 className="font-extrabold text-slate-900 text-sm">
-              Nomor WhatsApp Penerima Lead: <span className="font-mono text-emerald-700 font-black">+{cleanWa}</span>
+              Nomor WhatsApp Penerima Lead: <span className="font-mono text-emerald-700 font-bold">+{cleanWa}</span>
             </h3>
             <p className="text-xs text-slate-500">
               Semua klik tombol WhatsApp pada katalog akan dialihkan ke nomor ini.
@@ -487,18 +473,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {isSuperAdmin && (
-        <div id="persetujuan-member" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-blue-200/80 shadow-xs">
+        <div id="persetujuan-member" className="scroll-mt-24 rounded-2xl border border-blue-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
                 <Clock3 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-black text-slate-900 text-base">
-                  Antrean Persetujuan Login Member ({memberLoginRequests.length})
+                <h3 className="font-bold text-slate-900 text-base">
+                  Persetujuan login member ({memberLoginRequests.length})
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Cocokkan kode 6 digit dengan kode yang tampil di perangkat member sebelum menyetujui.
+                  Pastikan orangnya memang member yang Anda kenal. Kode hanya mencocokkan permintaan.
                 </p>
               </div>
             </div>
@@ -522,12 +508,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div key={request.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="font-black text-slate-900 truncate">{request.name}</div>
+                      <div className="font-bold text-slate-900 truncate">{request.name}</div>
                       <div className="text-xs text-slate-500 truncate">@{request.username}</div>
                     </div>
                     <div className="rounded-xl bg-slate-900 text-white px-3 py-2 text-center shrink-0">
                       <div className="text-[9px] font-bold uppercase tracking-widest text-slate-300">Kode</div>
-                      <div className="text-lg font-black tracking-[0.2em]">{request.matching_code}</div>
+                      <div className="text-lg font-bold tracking-[0.18em]">{request.matching_code.slice(0, 3)} {request.matching_code.slice(3)}</div>
                     </div>
                   </div>
                   <div className="text-[11px] text-slate-500 leading-relaxed">
@@ -541,7 +527,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       type="button"
                       disabled={decidingRequestId === request.id}
                       onClick={() => handleDecideRequest(request.id, 'approve')}
-                      className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                     >
                       {decidingRequestId === request.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                       <span>Setujui</span>
@@ -550,7 +536,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       type="button"
                       disabled={decidingRequestId === request.id}
                       onClick={() => handleDecideRequest(request.id, 'reject')}
-                      className="py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
                     >
                       <Ban className="w-3.5 h-3.5" />
                       <span>Tolak</span>
@@ -563,13 +549,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      <div id="akun-saya" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+      <div id="akun-saya" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-slate-900 text-white">
             <KeyRound className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="font-black text-slate-900 text-base">Ubah Kredensial Saya</h3>
+            <h3 className="font-bold text-slate-900 text-base">Ubah Kredensial Saya</h3>
             <p className="text-[11px] text-slate-500">
               Username saat ini: <strong>{currentUser.username}</strong>. Password lama wajib diisi; sesi lain akan dicabut.
             </p>
@@ -577,16 +563,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
 
         <form onSubmit={handleChangeCredentialsSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <input
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-semibold text-slate-700">Password lama</span>
+            <input
             type="password"
             required
             autoComplete="current-password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
             placeholder="Password lama..."
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+            className="min-h-11 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
           />
-          <input
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-semibold text-slate-700">Username baru (opsional)</span>
+            <input
             type="text"
             autoComplete="username"
             autoCapitalize="none"
@@ -594,24 +585,31 @@ export const AdminView: React.FC<AdminViewProps> = ({
             value={newUsername}
             onChange={(e) => setNewUsername(e.target.value)}
             placeholder="Username baru (opsional)..."
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+            className="min-h-11 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
           />
-          <input
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-semibold text-slate-700">Password baru (opsional, min. 12 karakter)</span>
+            <input
             type="password"
             autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder="Password baru kuat (opsional, min. 12 karakter)..."
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+            className="min-h-11 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
           />
-          <input
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-semibold text-slate-700">Ulangi password baru</span>
+            <input
             type="password"
             autoComplete="new-password"
             value={confirmNewPassword}
             onChange={(e) => setConfirmNewPassword(e.target.value)}
             placeholder="Ulangi password baru..."
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+            className="min-h-11 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
           />
+          </label>
           <button
             type="submit"
             disabled={changingCredentials || !currentPassword || (!newUsername.trim() && !newPassword)}
@@ -624,16 +622,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* SECTION 1: KELOLA TALENTA FREELANCER (SUPABASE STORAGE) */}
-      <div id="kelola-talent" className="scroll-mt-36 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div id="kelola-talent" className="grid scroll-mt-24 grid-cols-1 items-start gap-6 sm:scroll-mt-36 lg:grid-cols-12">
         {/* Form Tambah / Edit Talent */}
-        <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 lg:col-span-5">
           <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-100">
             <div className="flex items-center gap-2.5">
               <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
                 {editingId ? <Edit3 className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
               </div>
               <div>
-                <h3 className="font-black text-slate-900 text-base">
+                <h3 className="font-bold text-slate-900 text-base">
                   {editingId ? 'Edit Data Talent' : 'Tambah Talent Baru'}
                 </h3>
                 {editingId && (
@@ -658,8 +656,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           <form onSubmit={handleSubmitFreelancer} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                NAMA TALENT *
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                Nama talent *
               </label>
               <input
                 type="text"
@@ -671,9 +669,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 min-[430px]:grid-cols-2">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label className="mb-1.5 block text-sm font-semibold text-slate-700">
                   Lokasi / Kota
                 </label>
                 <input
@@ -686,7 +684,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label className="mb-1.5 block text-sm font-semibold text-slate-700">
                   Status Ketersediaan
                 </label>
                 <select
@@ -694,15 +692,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   onChange={(e) => setStatus(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm bg-white"
                 >
-                  <option value="Available">Available (Tersedia)</option>
-                  <option value="Busy">Sold Out (Penuh)</option>
+                  <option value="Available">Tersedia</option>
+                  <option value="Busy">Penuh</option>
                 </select>
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                LAYANAN / KEAHLIAN
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                Layanan / keahlian
               </label>
               <input
                 type="text"
@@ -714,8 +712,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                DESKRIPSI PROFIL TALENT
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                Deskripsi profil talent
               </label>
               <textarea
                 rows={3}
@@ -728,12 +726,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             {/* Unggah Gambar ke Supabase Storage */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center justify-between">
-                <span>FOTO TALENT (Max. 5 Foto)</span>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700.5 flex items-center justify-between">
+                <span>Foto talent (maks. 5 foto)</span>
               </label>
 
               {/* Upload Drop Area */}
               <div
+                role="button"
+                tabIndex={0}
+                aria-label="Pilih foto talent"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
                 onClick={() => fileInputRef.current?.click()}
                 className={`border-2 border-dashed rounded-2xl p-4 text-center cursor-pointer transition-colors ${
                   uploadError
@@ -760,7 +767,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
               {/* Notifikasi Error Validasi Gambar */}
               {uploadError && (
-                <div className="mt-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2 animate-in fade-in duration-200">
+                <div className="mt-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2 animate-fadeIn">
                   <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
                   <div className="flex-1 leading-relaxed">
                     <p className="font-bold">Gagal Mengunggah Foto</p>
@@ -782,13 +789,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div className="mt-3 flex flex-wrap gap-2.5">
                   {/* Existing Images */}
                   {existingImages.map((url, idx) => (
-                    <div key={`exist-${idx}`} className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200 group">
+                    <div key={`exist-${idx}`} className="relative h-20 w-20 overflow-hidden rounded-xl border border-slate-200">
                       <img src={url} alt="" className="w-full h-full object-cover" />
                       <button
                         type="button"
                         onClick={() => setExistingImages(existingImages.filter((_, i) => i !== idx))}
-                        className="absolute inset-0 bg-red-950/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full bg-red-700 text-white shadow"
                         title="Hapus foto ini"
+                        aria-label="Hapus foto ini"
                       >
                         <Trash2 className="w-4 h-4 text-white" />
                       </button>
@@ -797,16 +805,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                   {/* New Images */}
                   {newImageFiles.map((item, idx) => (
-                    <div key={`new-${idx}`} className="relative w-16 h-16 rounded-xl overflow-hidden border-2 border-blue-500 group">
+                    <div key={`new-${idx}`} className="relative h-20 w-20 overflow-hidden rounded-xl border-2 border-blue-500">
                       <img src={item.image} alt="" className="w-full h-full object-cover" />
-                      <span className="absolute bottom-0 inset-x-0 bg-blue-600 text-white text-[8px] font-bold text-center py-0.5">
+                      <span className="absolute bottom-0 inset-x-0 bg-blue-600 text-white text-[11px] font-semibold text-center py-0.5">
                         Baru
                       </span>
                       <button
                         type="button"
                         onClick={() => setNewImageFiles(newImageFiles.filter((_, i) => i !== idx))}
-                        className="absolute inset-0 bg-red-950/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full bg-red-700 text-white shadow"
                         title="Hapus foto ini"
+                        aria-label="Hapus foto ini"
                       >
                         <Trash2 className="w-4 h-4 text-white" />
                       </button>
@@ -848,25 +857,60 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
 
         {/* Tabel Daftar Talent */}
-        <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 lg:col-span-7">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
             <div>
-              <h3 className="font-black text-slate-900 text-base">
+              <h3 className="font-bold text-slate-900 text-base">
                 Daftar Talent ({freelancers.length})
               </h3>
               <p className="text-[11px] text-slate-500">
-                Data Talent yang aktif ditampilkan pada Halaman Member
+                Talent yang tampil di katalog member.
               </p>
             </div>
           </div>
 
           {freelancers.length === 0 ? (
             <div className="p-8 text-center text-slate-400 text-xs font-medium">
-              Belum ada data talenta. Silakan isi form di samping untuk menambahkan.
+              Belum ada talent. Isi formulir untuk menambahkan.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+            <>
+            <div className="space-y-3 sm:hidden">
+              {freelancers.map((f) => {
+                let imgs: string[] = [];
+                if (Array.isArray(f.images)) {
+                  imgs = f.images;
+                } else if (typeof f.images === 'string') {
+                  try { imgs = JSON.parse(f.images); } catch(e) { imgs = [f.images]; }
+                }
+                const thumb = imgs[0] || talentPlaceholder;
+                return (
+                  <article key={f.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex gap-3">
+                      <img src={thumb} alt="" className="h-16 w-16 shrink-0 rounded-lg bg-slate-100 object-cover" />
+                      <div className="min-w-0 flex-1">
+                        <h4 className="break-words font-semibold text-slate-900">{f.name}</h4>
+                        <p className="mt-0.5 break-words text-sm text-slate-600">{f.service || 'Jasa umum'}</p>
+                        <p className="break-words text-sm text-slate-500">{f.location || 'Indonesia'}</p>
+                        <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${f.status === 'Available' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                          {f.status === 'Available' ? 'Tersedia' : 'Penuh'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => handleEditFreelancer(f)} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700">
+                        <Edit3 className="h-4 w-4" /> Edit
+                      </button>
+                      <button type="button" onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-sm font-semibold text-red-700">
+                        <Trash2 className="h-4 w-4" /> Hapus
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
                     <th className="pb-3 pr-3">Foto & Nama</th>
@@ -884,7 +928,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     } else if (typeof f.images === 'string') {
                       try { imgs = JSON.parse(f.images); } catch(e) { imgs = [f.images]; }
                     }
-                    const thumb = imgs[0] || 'https://placehold.co/80x80?text=Talent';
+                    const thumb = imgs[0] || talentPlaceholder;
 
                     return (
                       <tr key={f.id} className="hover:bg-slate-50/70 transition-colors">
@@ -904,21 +948,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             f.status === 'Available' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
                           }`}>
-                            {f.status}
+                            {f.status === 'Available' ? 'Tersedia' : 'Penuh'}
                           </span>
                         </td>
                         <td className="py-3 pl-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               onClick={() => handleEditFreelancer(f)}
-                              className="p-1.5 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-blue-50 hover:text-blue-700"
                               title="Edit"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })}
-                              className="p-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-red-50 transition-colors"
+                              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700"
                               title="Hapus"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -931,34 +975,37 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       </div>
 
       {/* SECTION 2: KELOLA MEMBER (ADMIN & SUPERADMIN) DAN ADMIN (SUPERADMIN) */}
-      <div className={`grid grid-cols-1 ${isSuperAdmin ? 'lg:grid-cols-2' : 'max-w-3xl'} gap-8 items-start`}>
+      <div className={`grid grid-cols-1 ${isSuperAdmin ? 'lg:grid-cols-2' : 'max-w-3xl'} items-start gap-6`}>
         {/* Kelola Akun Admin — hanya SuperAdmin */}
         {isSuperAdmin && (
-        <div id="kelola-admin" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+        <div id="kelola-admin" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-black text-slate-900 text-base">
+              <h3 className="font-bold text-slate-900 text-base">
                 Kelola Admin
               </h3>
             </div>
           </div>
 
           {/* Form Buat Admin Baru */}
-          <form onSubmit={handleCreateAdminSubmit} className="space-y-3.5 mb-6 p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
+          <form onSubmit={handleCreateAdminSubmit} className="mb-6 space-y-3.5 rounded-xl bg-slate-50 p-3 sm:p-4">
             <span className="text-xs font-extrabold text-slate-800 block">
-              Tambah Akun Admin Baru
+              Tambah admin
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <input
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Username admin</span>
+                <input
                 type="text"
                 required
                 autoComplete="off"
@@ -967,94 +1014,105 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 value={adminUsername}
                 onChange={(e) => setAdminUsername(e.target.value)}
                 placeholder="Username admin..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+                className="min-h-11 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
               />
-              <input
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Password admin (min. 12 karakter)</span>
+                <input
                 type="password"
                 required
                 autoComplete="new-password"
                 value={adminPassword}
                 onChange={(e) => setAdminPassword(e.target.value)}
                 placeholder="Password kuat min. 12 karakter..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+                className="min-h-11 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
               />
+              </label>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <input
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Nama admin</span>
+                <input
                 type="text"
                 required
                 value={adminName}
                 onChange={(e) => setAdminName(e.target.value)}
                 placeholder="Nama Lengkap..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+                className="min-h-11 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
               />
-              <input
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Email admin (opsional)</span>
+                <input
                 type="email"
                 autoComplete="off"
                 value={adminEmail}
                 onChange={(e) => setAdminEmail(e.target.value)}
                 placeholder="Email admin (opsional)..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+                className="min-h-11 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600"
               />
+              </label>
             </div>
 
             <button
               type="submit"
               disabled={creatingAdmin || !adminUsername.trim() || !adminPassword || !adminName.trim()}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
+              className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
             >
               {creatingAdmin ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
-              <span>Buat Akun Admin</span>
+              <span>Buat admin</span>
             </button>
           </form>
 
           {/* List Admin */}
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+          <div className="max-h-[32rem] space-y-2 overflow-y-auto pr-1">
             {admins.map((adm) => {
               const isMe = adm.username === currentUser.username;
               const isActive = adm.is_active !== false;
               return (
                 <div
                   key={adm.id || adm.username}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs"
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:flex sm:items-center sm:justify-between sm:gap-3"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-bold text-slate-900 truncate">
+                      <span className="break-words font-semibold text-slate-900">
                         {adm.name || adm.username}
                       </span>
-                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-black text-white ${adm.role === 'super_admin' ? 'bg-blue-600' : 'bg-slate-500'}`}>
+                      <span className={`rounded px-2 py-1 text-[11px] font-semibold text-white ${adm.role === 'super_admin' ? 'bg-blue-600' : 'bg-slate-500'}`}>
                         {adm.role === 'super_admin' ? 'SuperAdmin' : 'Admin'}
                       </span>
-                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                      <span className={`rounded px-2 py-1 text-[11px] font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
                         {isActive ? 'Aktif' : 'Nonaktif'}
                       </span>
                       {isMe && (
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-slate-900 text-white">
+                        <span className="rounded px-2 py-1 text-[11px] font-semibold bg-slate-900 text-white">
                           Sesi Anda
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-500 truncate">
+                    <p className="mt-1 break-all text-xs text-slate-600">
                       @{adm.username}{adm.email ? ` · ${adm.email}` : ''}
                     </p>
                   </div>
 
                   {!isMe && (
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="mt-3 flex flex-wrap items-center gap-2 sm:mt-0 sm:shrink-0">
                       <button
                         type="button"
                         onClick={() => onSetAdminStatus(adm.id, !isActive)}
-                        className="px-2 py-1.5 text-[10px] font-bold text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                        className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700"
                       >
                         {isActive ? 'Nonaktifkan' : 'Aktifkan'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setDeleteConfirmation({ type: 'admin', id: adm.id, name: adm.name || adm.username })}
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Hapus Admin"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50"
+                        title="Hapus admin"
+                        aria-label="Hapus admin"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1069,13 +1127,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
 
         {/* Kelola Akun Member — Admin & SuperAdmin, hapus hanya SuperAdmin */}
-        <div id="kelola-member" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border-2 border-emerald-200 shadow-xs">
+        <div id="kelola-member" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-black text-slate-900 text-base">
+              <h3 className="font-bold text-slate-900 text-base">
                 Kelola Member ({members.length})
               </h3>
             </div>
@@ -1083,32 +1141,41 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {/* Form Tambah Member */}
           <form onSubmit={handleCreateMemberSubmit} className="flex flex-col gap-2.5 mb-6">
-            <input
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-semibold text-slate-700">Username member</span>
+              <input
               type="text"
               required
               value={newMemberUsername}
               onChange={(e) => setNewMemberUsername(e.target.value)}
               placeholder="Username member..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-emerald-600"
+              className="min-h-11 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-emerald-600"
             />
-            <input
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-semibold text-slate-700">Nama member</span>
+              <input
               type="text"
               value={newMemberName}
               onChange={(e) => setNewMemberName(e.target.value)}
               placeholder="Nama Member"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-emerald-600"
+              className="min-h-11 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-emerald-600"
             />
-            <input
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-semibold text-slate-700">Email member (opsional)</span>
+              <input
               type="email"
               value={newMemberEmail}
               onChange={(e) => setNewMemberEmail(e.target.value)}
               placeholder="Email member (opsional, bukan untuk login)"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-emerald-600"
+              className="min-h-11 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-emerald-600"
             />
+            </label>
             <button
               type="submit"
               disabled={creatingMember || !newMemberUsername.trim()}
-              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
+              className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
               {creatingMember ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               <span>Tambah Member</span>
@@ -1116,7 +1183,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </form>
 
           {/* List Member */}
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+          <div className="max-h-[32rem] space-y-2 overflow-y-auto pr-1">
             {members.length === 0 ? (
               <div className="p-6 text-center text-slate-400 text-xs">
                 Belum ada data member terdaftar.
@@ -1127,34 +1194,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 return (
                   <div
                     key={m.id || m.username}
-                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs"
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:flex sm:items-center sm:justify-between sm:gap-3"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-bold text-slate-900 truncate">{m.name || m.username}</span>
-                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                        <span className="break-words font-semibold text-slate-900">{m.name || m.username}</span>
+                        <span className={`rounded px-2 py-1 text-[11px] font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
                           {isActive ? 'Aktif' : 'Nonaktif'}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="mt-1 break-all text-xs text-slate-600">
                         @{m.username}{m.email ? ` · ${m.email}` : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="mt-3 flex flex-wrap items-center gap-2 sm:mt-0 sm:shrink-0">
                       {m.id !== undefined && (
                         <>
                           <button
                             type="button"
                             onClick={() => onSetMemberStatus(m.id!, !isActive)}
-                            className="px-2 py-1.5 text-[10px] font-bold text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                            className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
                           >
                             {isActive ? 'Nonaktifkan' : 'Aktifkan'}
                           </button>
                           <button
                             type="button"
                             onClick={() => onRevokeMemberSessions(m.id!)}
-                            className="p-1.5 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-amber-50 hover:text-amber-700"
                             title="Cabut semua sesi member"
+                            aria-label="Cabut semua sesi member"
                           >
                             <LogOut className="w-3.5 h-3.5" />
                           </button>
@@ -1164,13 +1232,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setDeleteConfirmation({ type: 'member', id: m.username, name: m.name || m.username })}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Hapus Member"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50"
+                          title="Hapus member"
+                          aria-label="Hapus member"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       ) : (
-                        <span className="px-2 py-1.5 text-[10px] font-bold text-slate-400" title="Penghapusan member hanya dapat dilakukan SuperAdmin">
+                        <span className="inline-flex min-h-11 items-center rounded-lg bg-slate-100 px-3 text-xs font-semibold text-slate-500" title="Penghapusan member hanya dapat dilakukan SuperAdmin">
                           Hapus: SuperAdmin
                         </span>
                       )}
@@ -1184,14 +1253,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* SECTION 3: RIWAYAT LEAD WHATSAPP */}
-      <div id="lead-whatsapp" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+      <div id="lead-whatsapp" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
               <MessageCircle className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-black text-slate-900 text-base">
+              <h3 className="font-bold text-slate-900 text-base">
                 Riwayat Lead ({waLeads.length})
               </h3>
               <p className="text-[11px] text-slate-500">
@@ -1217,7 +1286,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         ) : (
           <>
             {/* Tampilan Mobile: Kartu Responsif Khusus Layar HP (Tanpa perlu geser tabel ke samping) */}
-            <div className="block sm:hidden space-y-3">
+            <div className="block space-y-3 lg:hidden">
               {waLeads.map((lead) => (
                 <div 
                   key={lead.id || `${lead.member_name}-${lead.talent_name}`}
@@ -1276,7 +1345,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
 
             {/* Tampilan Desktop/Tablet: Tabel Rapi Tradisional */}
-            <div className="hidden sm:block overflow-x-auto">
+            <div className="hidden overflow-x-auto lg:block">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
@@ -1335,9 +1404,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Modal Konfirmasi Hapus Data (Aman, Iframe-friendly) */}
       {deleteConfirmation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150">
+        <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60">
           <div 
-            className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150"
+            className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
@@ -1369,7 +1438,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             <div className="py-5 text-xs sm:text-sm text-slate-600 leading-relaxed">
               <p>
-                Apakah Anda yakin ingin menghapus <strong className="text-slate-900 font-black break-all">{deleteConfirmation.name}</strong> dari database Supabase?
+                Apakah Anda yakin ingin menghapus <strong className="text-slate-900 font-bold break-all">{deleteConfirmation.name}</strong> dari database Supabase?
               </p>
               {deleteConfirmation.type === 'talent' && (
                 <p className="mt-2 text-[11px] text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-100">

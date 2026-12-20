@@ -1,11 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { Freelancer } from '../types';
+import talentPlaceholder from '../assets/talent-placeholder.svg';
 import { 
   Search, 
   MapPin, 
   Tag, 
   Eye, 
-  Sparkles, 
   Users, 
   Filter,
   CheckCircle2,
@@ -51,19 +51,17 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-      {/* Hero Header */}
-      <div className="mb-8 sm:mb-10 text-center max-w-2xl mx-auto">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold border border-blue-200/80 mb-3 shadow-xs">
-          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-          Katalog PORTAL PROSS INDO
-        </span>
-        <h1 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tight leading-tight">
-          Temukan Talent & Partner Terbaik
+      <div className="mb-6 max-w-2xl">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+          Katalog Talent
         </h1>
+        <p className="mt-1 text-sm text-slate-600">
+          Pilih talent untuk melihat profil dan menghubungi admin.
+        </p>
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-slate-200/80 mb-8">
+      <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4">
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
           <div className="flex-1 flex flex-col sm:flex-row gap-3">
             {/* Search Input */}
@@ -73,18 +71,20 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama talent..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm font-medium transition-all"
+                placeholder="Cari nama talent"
+                aria-label="Cari nama talent"
+                className="min-h-11 w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm font-medium transition-all"
               />
             </div>
 
             {/* Location Select */}
-            <div className="relative min-w-[180px]">
+            <div className="relative w-full min-w-0 sm:w-56 sm:shrink-0">
               <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
               <select
                 value={selectedLocation}
                 onChange={(e) => setSelectedLocation(e.target.value)}
-                className="w-full pl-10 pr-8 py-2.5 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm font-medium bg-white transition-all appearance-none cursor-pointer"
+                aria-label="Filter lokasi"
+                className="min-h-11 w-full pl-10 pr-8 py-2.5 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm font-medium bg-white transition-all appearance-none cursor-pointer"
               >
                 <option value="">Semua Lokasi</option>
                 {locations.map((loc) => (
@@ -97,9 +97,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
           {/* Results Badge */}
           <div className="text-right sm:text-left self-end sm:self-center">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">
-              <span className="w-2 h-2 rounded-full bg-blue-600"></span>
-              {filtered.length} Talent
+            <span className="text-sm font-semibold text-slate-600">
+              {filtered.length} talent
             </span>
           </div>
         </div>
@@ -112,17 +111,17 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <p className="text-xs font-semibold text-slate-500">Memuat katalog talenta...</p>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center shadow-sm max-w-lg mx-auto">
+        <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-6 text-center sm:p-10">
           <div className="w-16 h-16 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-4">
             <Users className="w-8 h-8" />
           </div>
           <h3 className="font-extrabold text-slate-800 text-base mb-1">
-            Belum Ada Talenta yang Sesuai
+            Belum ada talent yang sesuai
           </h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
             {search || selectedLocation
               ? 'Coba gunakan kata kunci pencarian lain atau ubah filter lokasi.'
-              : 'Super Admin dapat menambahkan data freelancer melalui dashboard admin.'}
+              : 'Admin dapat menambahkan talent melalui dashboard.'}
           </p>
         </div>
       ) : (
@@ -141,7 +140,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
             const thumbnail = (imgList && imgList.length > 0 && imgList[0])
               ? imgList[0]
-              : 'https://placehold.co/600x400/e2e8f0/64748b?text=Foto+Talent';
+              : talentPlaceholder;
 
             const isAvailable = talent.status === 'Available';
 
@@ -149,11 +148,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <div
                 key={talent.id}
                 onClick={() => onSelectTalent(talent)}
-                className="bg-white rounded-3xl shadow-xs hover:shadow-xl transition-all duration-300 border border-slate-200/80 overflow-hidden flex flex-col justify-between group cursor-pointer"
+                className="group flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white transition-shadow hover:shadow-md"
               >
                 <div>
                   {/* Thumbnail & Status Badge */}
-                  <div className="relative h-52 w-full bg-slate-100 overflow-hidden">
+                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
                     <img
                       src={thumbnail}
                       alt={talent.name || 'Talenta'}
@@ -161,9 +160,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       loading="lazy"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src =
-                          'https://placehold.co/600x400/e2e8f0/64748b?text=Foto+Talent';
+                          talentPlaceholder;
                       }}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      className="w-full h-full object-cover object-[center_30%]"
                     />
                     <div className="absolute top-3.5 left-3.5">
                       <span
@@ -176,7 +175,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         ) : (
                           <XCircle className="w-3.5 h-3.5" />
                         )}
-                        {talent.status || 'Available'}
+                        {isAvailable ? 'Tersedia' : 'Penuh'}
                       </span>
                     </div>
 
@@ -195,12 +194,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
                     <div className="flex items-center gap-1.5 text-blue-700 text-xs font-bold mb-2">
                       <Tag className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                      <span className="truncate">{talent.service || 'Jasa Umum'}</span>
+                      <span className="line-clamp-2">{talent.service || 'Jasa Umum'}</span>
                     </div>
 
                     <div className="flex items-center gap-1.5 text-slate-500 text-xs">
                       <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="truncate">{talent.location || 'Indonesia'}</span>
+                      <span className="line-clamp-2">{talent.location || 'Indonesia'}</span>
                     </div>
                   </div>
                 </div>
@@ -214,7 +213,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         e.stopPropagation();
                         onSelectTalent(talent);
                       }}
-                      className="inline-flex items-center gap-1.5 text-blue-600 hover:text-blue-700 text-xs font-bold py-1 transition-colors"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
                     >
                       <Eye className="w-4 h-4" />
                       <span>Lihat Profil</span>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Freelancer } from '../types';
+import talentPlaceholder from '../assets/talent-placeholder.svg';
 import { 
   ShieldCheck, 
   X, 
@@ -44,14 +45,14 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
+    <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70">
       <div 
-        className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-8 border border-slate-100 relative"
+        className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors"
+          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
           title="Tutup"
         >
           <X className="w-4 h-4" />
@@ -62,13 +63,13 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">Admin / SuperAdmin Portal</h3>
+            <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">Masuk sebagai admin</h3>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
               Username
             </label>
             <input
@@ -82,7 +83,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
               Password
             </label>
             <div className="relative">
@@ -112,7 +113,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <button
               type="submit"
               disabled={loading || !username.trim() || !password}
-              className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white font-bold text-sm shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99]"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? (
                 <>
@@ -208,14 +209,14 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pb-safe bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
+    <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70">
       <div 
-        className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 sm:p-8 border border-slate-100 relative mb-safe"
+        className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors"
+          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
           title="Tutup"
         >
           <X className="w-4 h-4" />
@@ -237,7 +238,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
               src={
                 Array.isArray(talent.images) 
                   ? talent.images[0] 
-                  : (talent.images || 'https://placehold.co/100x100?text=Talent')
+                  : (talentPlaceholder)
               } 
               alt={talent.name}
               className="w-full h-full object-cover"
@@ -252,7 +253,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
 
         <form onSubmit={handleSendWa} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
               Nama Anda (Member / Klien)
             </label>
             <input
@@ -266,8 +267,8 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              CATATAN KETUBUHAN/REFERENSI
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+              Catatan kebutuhan
             </label>
             <textarea
               rows={3}
@@ -335,14 +336,14 @@ export const EditWaModal: React.FC<EditWaModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
+    <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70">
       <div 
-        className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-8 border border-slate-100 relative"
+        className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors"
+          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
           title="Tutup"
         >
           <X className="w-4 h-4" />
@@ -360,7 +361,7 @@ export const EditWaModal: React.FC<EditWaModalProps> = ({
 
         <form onSubmit={handleSave} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
               Nomor WhatsApp (Kode Negara 62)
             </label>
             <input
@@ -447,7 +448,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
   return (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md p-4 pb-safe animate-fadeIn select-none"
+      className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex select-none items-center justify-center overflow-y-auto bg-black/95"
       onClick={onClose}
     >
       <button
@@ -463,7 +464,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       </div>
 
       <div 
-        className="relative max-w-5xl max-h-[85vh] w-full flex items-center justify-center p-2 touch-pan-y"
+        className="relative max-w-5xl max-h-[calc(100dvh-5rem)] w-full flex items-center justify-center p-2 touch-pan-y"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
@@ -471,7 +472,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         <img
           src={currentImg}
           alt={`Foto Talenta ${currentIndex + 1}`}
-          className="max-w-full max-h-[80vh] object-contain rounded-xl shadow-2xl transition-transform duration-300 pointer-events-none"
+          className="max-w-full max-h-[calc(100dvh-6rem)] object-contain rounded-xl shadow-2xl transition-transform duration-300 pointer-events-none"
         />
 
         {images.length > 1 && (

@@ -130,25 +130,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const seconds = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-slate-100 via-slate-50 to-blue-50/40">
+    <main className="flex min-h-dvh items-center justify-center bg-slate-100 p-4 sm:p-6">
       <div className="max-w-md w-full my-auto">
         <div className="text-center mb-8">
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
             PROSS INDO
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
-            Portal Talent & Partner Terbaik
+            Katalog talent privat untuk member
           </p>
         </div>
 
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-200/60 border border-slate-100 relative overflow-hidden">
+        <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
           <div className="flex items-center justify-between gap-2 mb-6">
             <div>
               <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
-                Portal Member
+                Masuk sebagai member
               </h2>
               <p className="text-xs text-slate-500">
-                Masuk dengan username dan persetujuan SuperAdmin
+                Masukkan username, lalu tunggu persetujuan SuperAdmin.
               </p>
             </div>
             <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
@@ -160,7 +160,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <form onSubmit={handleUsernameSubmit} className="space-y-4">
               <div>
                 <label htmlFor="memberUsernameInput" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Username Member
+                  Username
                 </label>
                 <div className="relative">
                   <UserRound className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -178,13 +178,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     }}
                     placeholder="username-member"
                     aria-describedby={errorMessage ? 'memberLoginErrorAlert' : undefined}
-                    className={`w-full pl-11 pr-4 py-3.5 rounded-2xl border ${
+                    className={`w-full pl-11 pr-4 py-3.5 rounded-xl border ${
                       errorMessage ? 'border-red-300 focus:border-red-500 focus:ring-red-100' : 'border-slate-200 focus:border-blue-600 focus:ring-blue-100'
                     } focus:ring-3 outline-none text-sm font-medium transition-all`}
                   />
                 </div>
                 <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                  Setelah username dikirim, SuperAdmin harus menyetujui permintaan masuk ini sebelum katalog terbuka.
+                  Katalog terbuka setelah SuperAdmin menyetujui permintaan ini.
                 </p>
               </div>
 
@@ -199,7 +199,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 id="btnMemberRequestLogin"
                 type="submit"
                 disabled={loading || !username.trim()}
-                className="w-full py-3.5 px-6 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full min-h-12 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-semibold text-white hover:bg-blue-700 flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {loading ? (
                   <>
@@ -222,16 +222,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">Menunggu persetujuan SuperAdmin</h3>
                 <p className="text-xs text-slate-500 leading-relaxed mt-1">
-                  Sampaikan kode pencocokan ini kepada SuperAdmin. Katalog akan terbuka otomatis setelah permintaan disetujui.
+                  Sebutkan kode ini kepada SuperAdmin. Katalog terbuka otomatis setelah disetujui.
                 </p>
               </div>
 
-              <div className="rounded-3xl bg-slate-900 text-white px-6 py-5">
+              <div className="rounded-2xl bg-slate-900 text-white px-6 py-5">
                 <div className="text-[11px] font-bold uppercase tracking-widest text-slate-300">
                   Kode pencocokan
                 </div>
-                <div className="text-4xl font-black tracking-[0.25em] mt-2" aria-label={`Kode pencocokan ${matchingCode.split('').join(' ')}`}>
-                  {matchingCode}
+                <div className="text-4xl font-bold tracking-[0.25em] mt-2" aria-label={`Kode pencocokan ${matchingCode.split('').join(' ')}`}>
+                  {matchingCode.slice(0, 3)} {matchingCode.slice(3)}
                 </div>
                 <div className="text-xs text-slate-300 mt-2">
                   Username: <span className="font-bold text-white">{username}</span>
@@ -246,13 +246,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
 
               <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl p-3 leading-relaxed">
-                Jangan tutup halaman ini sebelum disetujui. Bila kode di dashboard berbeda, jangan setujui permintaan tersebut.
+                Jangan tutup halaman ini sebelum disetujui.
               </p>
 
               <button
                 type="button"
                 onClick={handleCancelPending}
-                className="text-xs font-bold text-slate-600 hover:text-slate-900"
+                className="min-h-11 px-3 text-sm font-semibold text-slate-600 hover:text-slate-900"
               >
                 Batalkan dan ganti username
               </button>
@@ -264,7 +264,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <div className="w-full border-t border-slate-100"></div>
             </div>
             <span className="relative bg-white px-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-              Khusus Pengelola Sistem
+              Pengelola
             </span>
           </div>
 
@@ -272,16 +272,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
             id="btnOpenAdminLoginModal"
             type="button"
             onClick={onOpenAdminModal}
-            className="w-full py-3 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-white font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-sm active:scale-[0.99]"
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900"
           >
             <ShieldCheck className="w-4 h-4 text-blue-400" />
-            <span>Masuk sebagai Admin / SuperAdmin</span>
+            <span>Masuk sebagai admin</span>
           </button>
         </div>
 
         <div className="mt-6 flex items-center justify-center gap-2 text-slate-400 text-xs font-medium">
           <Lock className="w-3.5 h-3.5 text-slate-400" />
-          <span>Koneksi Aman & Terenkripsi</span>
+          <span>Belum punya username? Hubungi admin PROSS INDO.</span>
         </div>
       </div>
     </main>

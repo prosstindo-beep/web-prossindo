@@ -646,7 +646,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
+    <div className="min-h-dvh bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
       {/* Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
@@ -739,7 +739,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <span className="font-bold text-slate-800">PROSS INDO</span>
               <span>&bull;</span>
-              <span>Portal Talent & Partner Terbaik</span>
+              <span>Katalog talent privat</span>
             </div>
           </div>
         </footer>

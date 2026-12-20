@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" role="img" aria-label="Foto talent belum tersedia">
+  <rect width="800" height="600" fill="#eef2f7"/>
+  <rect x="72" y="72" width="656" height="456" rx="28" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
+  <circle cx="400" cy="238" r="72" fill="#dbeafe"/>
+  <path d="M286 438c18-72 62-108 114-108s96 36 114 108" fill="#bfdbfe"/>
+  <text x="400" y="492" text-anchor="middle" font-family="Arial, sans-serif" font-size="30" font-weight="700" fill="#334155">PROSS INDO</text>
+  <text x="400" y="528" text-anchor="middle" font-family="Arial, sans-serif" font-size="22" fill="#64748b">Foto belum tersedia</text>
+</svg>
