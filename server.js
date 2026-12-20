@@ -935,7 +935,7 @@ app.post('/api/auth/verify', async (req, res) => {
 
     const adminAuth = await verifyAdminAuth(req);
     if (adminAuth && isAdminRole(adminAuth.role)) {
-      return res.json({ authenticated: true, role: 'admin', user: adminAuth.user });
+      return res.json({ authenticated: true, role: adminAuth.role, user: adminAuth.user });
     }
 
     const memberAuth = await verifyMemberAuth(req);
