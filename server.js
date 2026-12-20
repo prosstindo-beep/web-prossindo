@@ -1577,6 +1577,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       .select('id, created_at')
       .eq('member_id', String(member.id))
       .eq('status', 'pending')
+      .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: true });
 
     if (pendingError || !Array.isArray(pendingRequests)) {
@@ -1587,8 +1588,12 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       });
     }
 
-    if (pendingRequests.length >= 3) {
-      return res.status(202).json({success:true,status:'pending',message:MEMBER_LOGIN_REQUEST_MESSAGE,request_token:proof.requestToken,matching_code:proof.matchingCode,expires_at:proof.expiresAt});
+    // Jangan beri pending palsu kepada member aktif: permintaan terbaru
+    // selalu masuk antrean. Batas 5 mencegah banjir; yang tertua
+    // dikedaluwarsakan hanya bila antrean benar-benar penuh.
+    if (pendingRequests.length >= 5) {
+      const oldestIds = pendingRequests.slice(0, pendingRequests.length - 4).map(r => r.id);
+      await sb.from('member_login_requests').update({status:'expired'}).in('id', oldestIds).eq('status','pending');
     }
 
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 160);
@@ -1843,23 +1848,23 @@ app.get('/api/admin/member-login-requests', sensitiveLimiter, async (req, res) =
       return res.status(500).json({ success: false, message: 'Gagal memuat antrean permintaan masuk.' });
     }
 
-    const memberIds = [...new Set(requests.map(request => request.member_id))];
+    const memberUsernames = [...new Set(requests.map(request => request.username).filter(Boolean))];
     let members = [];
-    if (memberIds.length > 0) {
+    if (memberUsernames.length > 0) {
       const { data: memberRows, error: memberError } = await sb
         .from('members')
         .select('id, username, name, is_active')
-        .in('id', memberIds);
+        .in('username', memberUsernames);
       if (memberError || !Array.isArray(memberRows)) {
         return res.status(500).json({ success: false, message: 'Gagal memuat data member antrean.' });
       }
       members = memberRows;
     }
 
-    const memberById = new Map(members.map(member => [String(member.id), member]));
+    const memberByUsername = new Map(members.map(member => [String(member.username).toLowerCase(), member]));
     const sanitized = requests
       .map(request => {
-        const member = memberById.get(String(request.member_id));
+        const member = memberByUsername.get(String(request.username || '').toLowerCase());
         if (!member || member.is_active !== true) return null;
         return {
           id: request.id,
