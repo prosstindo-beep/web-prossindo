@@ -436,6 +436,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
+      {/* Menu cepat dashboard */}
+      <nav aria-label="Menu dashboard" className="sticky top-20 z-30 bg-white/95 backdrop-blur rounded-2xl border border-slate-200 shadow-sm p-2 flex gap-2 overflow-x-auto">
+        {isSuperAdmin && <a href="#persetujuan-member" className="shrink-0 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-black">Persetujuan Member</a>}
+        {isSuperAdmin && <a href="#kelola-member" className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black">Kelola Member</a>}
+        {isSuperAdmin && <a href="#kelola-admin" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black">Kelola Admin</a>}
+        <a href="#kelola-talent" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Kelola Talent</a>
+        <a href="#lead-whatsapp" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Lead WhatsApp</a>
+        <a href="#akun-saya" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Akun Saya</a>
+      </nav>
+
       {/* WhatsApp Configuration Bar */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
@@ -477,7 +487,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {isSuperAdmin && (
-        <div className="bg-white rounded-3xl p-6 sm:p-7 border border-blue-200/80 shadow-xs">
+        <div id="persetujuan-member" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-blue-200/80 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
@@ -553,7 +563,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+      <div id="akun-saya" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
         <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-slate-900 text-white">
             <KeyRound className="w-5 h-5" />
@@ -614,7 +624,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* SECTION 1: KELOLA TALENTA FREELANCER (SUPABASE STORAGE) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div id="kelola-talent" className="scroll-mt-36 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Form Tambah / Edit Talent */}
         <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
           <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-100">
@@ -929,7 +939,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {isSuperAdmin && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
         {/* Kelola Akun Super Admin */}
-        <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+        <div id="kelola-admin" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
               <ShieldCheck className="w-5 h-5" />
@@ -1057,7 +1067,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
 
         {/* Kelola Akun Member */}
-        <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+        <div id="kelola-member" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border-2 border-emerald-200 shadow-xs">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
               <Users className="w-5 h-5" />
@@ -1167,7 +1177,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* SECTION 3: RIWAYAT LEAD WHATSAPP */}
-      <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+      <div id="lead-whatsapp" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
         <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
