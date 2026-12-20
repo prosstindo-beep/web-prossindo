@@ -163,6 +163,7 @@ export async function verifyAuthApi(customToken?: string): Promise<{
         credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? {'Authorization': `Bearer ${token}`} : {})
       },
       body: JSON.stringify({})
     });

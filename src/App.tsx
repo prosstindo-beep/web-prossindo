@@ -168,94 +168,66 @@ export default function App() {
 
     const restoreSession = async () => {
       try {
-        const savedUser = localStorage.getItem('currentUser');
-        const savedAdminSession = localStorage.getItem('supabase_admin_session');
-
-        if (savedAdminSession) {
-          let token = '';
-          let parsed: any = null;
-          try {
-            parsed = JSON.parse(savedAdminSession);
-            token = parsed?.access_token || parsed?.token || '';
-          } catch (e) {
-            token = '';
-          }
-
-          if (token) {
-            const verifyRes = await verifyAuthApi(token);
-            if (
-              verifyRes.authenticated &&
-              (verifyRes.role === 'super_admin' || verifyRes.role === 'admin') &&
-              verifyRes.user
-            ) {
-              const serverUser = verifyRes.user;
-              const adminUser: CurrentUser = {
-                role: verifyRes.role,
-                email: serverUser.email || '',
-                username: serverUser.username || '',
-                name: serverUser.name || serverUser.username || 'Admin'
-              };
-              clearMemberSession();
-              setCurrentUser(adminUser);
-              localStorage.setItem('currentUser', JSON.stringify(adminUser));
-              setCurrentView('catalog');
-              await loadFreelancers();
-              loadAdminData(adminUser.role);
-              return;
-            }
-
-            console.warn('[AUTH] Token sesi admin tidak valid atau kedaluwarsa, menghapus sesi admin.');
-            clearAdminSession();
-            if (savedUser) {
-              try {
-                const parsedUser = JSON.parse(savedUser);
-                if (parsedUser?.role === 'admin' || parsedUser?.role === 'super_admin') {
-                  localStorage.removeItem('currentUser');
-                }
-              } catch (e) {}
-            }
-          } else {
-            clearAdminSession();
-          }
+        // Cookie HttpOnly adalah sumber sesi utama. localStorage hanya
+        // menyimpan profil tampilan dan tidak pernah menentukan role.
+        const verifyRes = await verifyAuthApi();
+        if (verifyRes.authenticated && verifyRes.user &&
+            ['super_admin','admin','member'].includes(String(verifyRes.role))) {
+          const serverUser = verifyRes.user;
+          const restoredUser: CurrentUser = {
+            role: verifyRes.role as CurrentUser['role'],
+            email: serverUser.email || '',
+            username: serverUser.username || '',
+            name: serverUser.name || serverUser.username || 'Pengguna'
+          };
+          clearAdminSession();
+          clearMemberSession();
+          setCurrentUser(restoredUser);
+          localStorage.setItem('currentUser', JSON.stringify(restoredUser));
+          setCurrentView(restoredUser.role === 'member' ? 'catalog' : 'admin');
+          await loadFreelancers();
+          if (restoredUser.role !== 'member') loadAdminData(restoredUser.role);
+          return;
         }
 
-        const currentSavedUser = localStorage.getItem('currentUser');
-        const memberToken = getMemberSessionToken();
-
-        if (currentSavedUser && memberToken) {
-          const parsedUser: CurrentUser = JSON.parse(currentSavedUser);
-          if (parsedUser && parsedUser.username && parsedUser.role === 'member') {
-            const verifyRes = await verifyAuthApi(memberToken);
-            if (verifyRes.authenticated && verifyRes.role === 'member' && verifyRes.user) {
-              const memberUser: CurrentUser = {
-                role: 'member',
-                username: verifyRes.user.username || parsedUser.username,
-                email: verifyRes.user.email || parsedUser.email || '',
-                name: verifyRes.user.name || verifyRes.user.username || parsedUser.name
-              };
-              setCurrentUser(memberUser);
-              localStorage.setItem('currentUser', JSON.stringify(memberUser));
-              setCurrentView('catalog');
-              await loadFreelancers();
-              return;
-            }
-
-            console.warn('[AUTH] Sesi member tidak valid atau telah kedaluwarsa.');
-            clearSessionAndRequireLogin();
+        // Kompatibilitas transisi: token lama hanya dipakai sekali untuk
+        // verifikasi server, lalu dibersihkan. Kegagalan tidak memanggil
+        // logout/revoke karena cookie sah mungkin baru saja dibuat.
+        const legacyToken = getMemberSessionToken() ||
+          (() => { try { const raw=localStorage.getItem('supabase_admin_session'); const parsed=raw?JSON.parse(raw):null; return parsed?.access_token || parsed?.token || ''; } catch { return ''; } })();
+        if (legacyToken) {
+          const legacyVerify = await verifyAuthApi(legacyToken);
+          if (legacyVerify.authenticated && legacyVerify.user &&
+              ['super_admin','admin','member'].includes(String(legacyVerify.role))) {
+            const serverUser = legacyVerify.user;
+            const restoredUser: CurrentUser = {
+              role: legacyVerify.role as CurrentUser['role'],
+              email: serverUser.email || '',
+              username: serverUser.username || '',
+              name: serverUser.name || serverUser.username || 'Pengguna'
+            };
+            clearAdminSession();
+            clearMemberSession();
+            setCurrentUser(restoredUser);
+            localStorage.setItem('currentUser', JSON.stringify(restoredUser));
+            setCurrentView(restoredUser.role === 'member' ? 'catalog' : 'admin');
+            await loadFreelancers();
+            if (restoredUser.role !== 'member') loadAdminData(restoredUser.role);
             return;
           }
         }
 
-        if (currentSavedUser || memberToken) {
-          clearSessionAndRequireLogin();
-        } else {
-          setFreelancers([]);
-          setCurrentUser(null);
-          setCurrentView('login');
-        }
+        clearAdminSession();
+        clearMemberSession();
+        localStorage.removeItem('currentUser');
+        setFreelancers([]);
+        setCurrentUser(null);
+        setCurrentView('login');
       } catch (e) {
-        console.warn('Error reading stored session:', e);
-        clearSessionAndRequireLogin();
+        console.warn('Error restoring cookie session:', e);
+        setFreelancers([]);
+        setCurrentUser(null);
+        setCurrentView('login');
       }
     };
 
