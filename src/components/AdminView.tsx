@@ -417,10 +417,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
               <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
-                {isSuperAdmin ? 'Total Member' : 'Antrean Persetujuan'}
+                'Total Member'
               </span>
               <span className="text-2xl sm:text-3xl font-black mt-1 block">
-                {isSuperAdmin ? members.length : '-'}
+                {members.length}
               </span>
             </div>
 
@@ -439,7 +439,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* Menu cepat dashboard */}
       <nav aria-label="Menu dashboard" className="sticky top-20 z-30 bg-white/95 backdrop-blur rounded-2xl border border-slate-200 shadow-sm p-2 flex gap-2 overflow-x-auto">
         {isSuperAdmin && <a href="#persetujuan-member" className="shrink-0 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-black">Persetujuan Member</a>}
-        {isSuperAdmin && <a href="#kelola-member" className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black">Kelola Member</a>}
+        <a href="#kelola-member" className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black">Kelola Member</a>
         {isSuperAdmin && <a href="#kelola-admin" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black">Kelola Admin</a>}
         <a href="#kelola-talent" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Kelola Talent</a>
         <a href="#lead-whatsapp" className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">Lead WhatsApp</a>
@@ -935,10 +935,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
-      {/* SECTION 2: KELOLA AKUN ADMIN & MEMBER — HANYA SUPERADMIN */}
-      {isSuperAdmin && (
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-        {/* Kelola Akun Super Admin */}
+      {/* SECTION 2: KELOLA MEMBER (ADMIN & SUPERADMIN) DAN ADMIN (SUPERADMIN) */}
+      <div className={`grid grid-cols-1 ${isSuperAdmin ? 'lg:grid-cols-2' : 'max-w-3xl'} gap-8 items-start`}>
+        {/* Kelola Akun Admin — hanya SuperAdmin */}
+        {isSuperAdmin && (
         <div id="kelola-admin" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
@@ -1066,7 +1066,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         </div>
 
-        {/* Kelola Akun Member */}
+        )}
+
+        {/* Kelola Akun Member — Admin & SuperAdmin, hapus hanya SuperAdmin */}
         <div id="kelola-member" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border-2 border-emerald-200 shadow-xs">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
@@ -1158,14 +1160,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setDeleteConfirmation({ type: 'member', id: m.username, name: m.name || m.username })}
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Hapus Member"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {isSuperAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmation({ type: 'member', id: m.username, name: m.name || m.username })}
+                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          title="Hapus Member"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <span className="px-2 py-1.5 text-[10px] font-bold text-slate-400" title="Penghapusan member hanya dapat dilakukan SuperAdmin">
+                          Hapus: SuperAdmin
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -1174,7 +1182,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         </div>
       </div>
-      )}
 
       {/* SECTION 3: RIWAYAT LEAD WHATSAPP */}
       <div id="lead-whatsapp" className="scroll-mt-36 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">

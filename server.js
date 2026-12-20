@@ -1927,10 +1927,10 @@ app.post('/api/admin/member-login-requests/:id/reject', (req, res) =>
   decideMemberLoginRequest(req, res, 'rejected')
 );
 
-// SuperAdmin mencabut semua sesi member dan permintaan yang belum terpakai.
+// Admin/SuperAdmin mencabut semua sesi member dan permintaan yang belum terpakai.
 app.post('/api/admin/members/:id/revoke-sessions', async (req, res) => {
   try {
-    const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+    const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
 
     const memberId = String(req.params.id || '').trim();
@@ -1973,10 +1973,10 @@ app.post('/api/admin/members/:id/revoke-sessions', async (req, res) => {
   }
 });
 
-// SuperAdmin mengaktifkan/menonaktifkan member. Nonaktif mencabut sesi.
+// Admin/SuperAdmin mengaktifkan/menonaktifkan member. Nonaktif mencabut sesi.
 app.post('/api/admin/members/:id/status', async (req, res) => {
   try {
-    const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+    const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
 
     const memberId = String(req.params.id || '').trim();
@@ -2105,7 +2105,7 @@ const DB_TABLE_RULES = {
     maxLimit: 500
   },
   members: {
-    readAccess: 'super_admin',
+    readAccess: 'admin',
     select: ['id', 'username', 'name', 'email', 'is_active', 'created_at'],
     order: ['id', 'username', 'name', 'email', 'is_active', 'created_at'],
     filter: ['id', 'username', 'name', 'email'],
@@ -2708,12 +2708,6 @@ async function handleDbInsert(req, res) {
         error: { message: 'Insert langsung ke tabel ini tidak diizinkan. Gunakan endpoint pengelolaan khusus.' }
       });
     }
-    if (cleanTable === 'members' && auth.role !== 'super_admin') {
-      return res.status(403).json({
-        data: null,
-        error: { message: 'Akses ditolak: Hanya SuperAdmin yang dapat mengelola member.' }
-      });
-    }
 
     let insertData = req.body?.data !== undefined ? req.body.data : req.body;
     if (isPlainObject(insertData) && insertData.table) {
@@ -2836,12 +2830,6 @@ async function handleDbUpdate(req, res) {
       return res.status(403).json({
         data: null,
         error: { message: 'Update langsung ke tabel admins tidak diizinkan. Gunakan endpoint pengelolaan admin.' }
-      });
-    }
-    if (cleanTable === 'members' && auth.role !== 'super_admin') {
-      return res.status(403).json({
-        data: null,
-        error: { message: 'Akses ditolak: Hanya SuperAdmin yang dapat mengelola member.' }
       });
     }
     if (req.body?.upsert === true) {
@@ -3016,7 +3004,7 @@ async function handleDbDelete(req, res) {
     if (cleanTable === 'members' && auth.role !== 'super_admin') {
       return res.status(403).json({
         success: false,
-        error: { message: 'Akses ditolak: Hanya SuperAdmin yang dapat mengelola member.' }
+        error: { message: 'Akses ditolak: Hanya SuperAdmin yang dapat menghapus member.' }
       });
     }
 

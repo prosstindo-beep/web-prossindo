@@ -130,17 +130,15 @@ export default function App() {
     setMemberLoginRequests(requests);
   }, []);
 
-  // Fetch Admin-only Data Collections. Admin biasa tidak memuat daftar
-  // admin/member/antrean; hanya SuperAdmin yang mengelola akses.
+  // Fetch Admin-only Data Collections. Admin dan SuperAdmin mengelola
+  // member; daftar admin dan antrean persetujuan hanya untuk SuperAdmin.
   const loadAdminData = useCallback(async (roleOverride?: CurrentUser['role']) => {
     const role = roleOverride || currentUser?.role;
     const isSuperAdmin = role === 'super_admin';
 
     const [adminList, membersRes, leadsRes, loginRequests] = await Promise.all([
       isSuperAdmin ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
-      isSuperAdmin
-        ? dbProxy.select<Member>('members')
-        : Promise.resolve({ data: [] as Member[], error: null }),
+      dbProxy.select<Member>('members'),
       dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
       isSuperAdmin ? fetchMemberLoginRequestsApi() : Promise.resolve([] as MemberLoginRequest[])
     ]);
