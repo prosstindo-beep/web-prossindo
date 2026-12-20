@@ -158,28 +158,12 @@ function getSupabaseClient() {
 // ==========================================
 // IN-MEMORY FALLBACK STORE (AI Studio / Preview)
 // ==========================================
-const initialAdminHash = bcrypt.hashSync('admin123', 10);
-
 const mockStore = {
   admin_config: [
     { id: 1, wa_number: '6285111029242', updated_at: new Date().toISOString() }
   ],
-  admins: [
-    {
-      id: 1,
-      username: 'admin',
-      email: 'admin@prossindo.com',
-      password_hash: initialAdminHash,
-      name: 'Super Admin',
-      role: 'admin',
-      created_at: new Date().toISOString()
-    }
-  ],
-  members: [
-    { id: 1, username: 'member', name: 'Member Pross Indo', created_at: new Date().toISOString() },
-    { id: 2, username: 'demo', name: 'Demo Member', created_at: new Date().toISOString() },
-    { id: 3, username: 'prossindo', name: 'Partner Prossindo', created_at: new Date().toISOString() }
-  ],
+  admins: [],
+  members: [],
   freelancers: [
     {
       id: 1,
@@ -421,14 +405,23 @@ async function processFreelancerImagesForStorage(images, sb) {
 
 // Server-side state (Map global) untuk melacak token sesi admin yang sah
 const activeAdminSessions = new Map();
-const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET || 'prossindo-super-admin-secret-key-2026';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET || '';
+
+function hasStrongAdminSessionSecret() {
+  const secret = ADMIN_SESSION_SECRET.trim();
+  return secret.length >= 32 && !/(placeholder|your[-_]|example|change[-_ ]?me)/i.test(secret);
+}
 
 function generateSessionToken(adminData) {
+  if (!hasStrongAdminSessionSecret()) {
+    throw new Error('Konfigurasi sesi admin belum aman.');
+  }
   const payload = {
-    id: adminData.id || 1,
-    username: adminData.username || 'admin',
-    email: adminData.email || `${adminData.username || 'admin'}@prossindo.com`,
-    name: adminData.name || 'Super Admin',
+    id: adminData.id,
+    username: adminData.username || '',
+    email: adminData.email || '',
+    name: adminData.name || adminData.username || '',
     role: 'admin',
     exp: Date.now() + (24 * 60 * 60 * 1000) // 24 jam masa berlaku
   };
@@ -446,6 +439,7 @@ function generateSessionToken(adminData) {
 function verifyServerSessionToken(token) {
   if (!token || typeof token !== 'string') return null;
   const clean = token.trim();
+  if (!hasStrongAdminSessionSecret()) return null;
 
   // 1. Cek dari Map memori aktif
   const session = activeAdminSessions.get(clean);
@@ -466,13 +460,13 @@ function verifyServerSessionToken(token) {
         const expectedSig = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(dataStr).digest('hex');
         if (sig.length === expectedSig.length && crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expectedSig, 'utf8'))) {
           const payload = JSON.parse(Buffer.from(dataStr, 'base64url').toString('utf8'));
-          if (payload && payload.exp && Date.now() < payload.exp) {
+          if (payload && payload.role === 'admin' && payload.exp && Date.now() < payload.exp) {
             const user = {
               id: payload.id,
               username: payload.username,
               email: payload.email,
               name: payload.name,
-              role: payload.role || 'admin'
+              role: payload.role
             };
             activeAdminSessions.set(clean, { user, expiresAt: payload.exp });
             return user;
@@ -482,20 +476,6 @@ function verifyServerSessionToken(token) {
         // Abaikan kesalahan parse token HMAC
       }
     }
-  }
-
-  // 3. Fallback jika Supabase belum terhubung: terima token sesi yang ada di localStorage
-  const sb = getSupabaseClient();
-  if (!sb && clean.length >= 20) {
-    const defaultAdmin = (mockStore.admins && mockStore.admins[0]) || {
-      id: 1,
-      username: 'admin',
-      email: 'admin@prossindo.com',
-      name: 'Super Admin',
-      role: 'admin'
-    };
-    activeAdminSessions.set(clean, { user: defaultAdmin, expiresAt: Date.now() + 86400000 });
-    return defaultAdmin;
   }
 
   return null;
@@ -552,15 +532,17 @@ function extractAdminToken(req) {
 
 async function verifyAdminAuth(req) {
   const token = extractAdminToken(req);
-  if (!token) return null;
+  if (!token || !hasStrongAdminSessionSecret()) return null;
+
+  const sb = getSupabaseClient();
+  if (IS_PRODUCTION && !sb) return null;
 
   // 1. Periksa jika token merupakan server session token yang valid
   const sessionUser = verifyServerSessionToken(token);
-  if (sessionUser && (sessionUser.role === 'admin' || !sessionUser.role)) {
+  if (sessionUser && sessionUser.role === 'admin') {
     return { role: 'admin', isSuperAdmin: true, user: sessionUser };
   }
 
-  const sb = getSupabaseClient();
   if (!sb) {
     return null;
   }
@@ -578,9 +560,7 @@ async function verifyAdminAuth(req) {
 
     if (!authUser) return null;
 
-    const authEmail = (authUser.email || '').toLowerCase();
-    const authCandidate = authEmail.includes('@') ? authEmail.split('@')[0] : authEmail;
-    const metadataUsername = (authUser.user_metadata?.username || '').toLowerCase();
+    const authEmail = (authUser.email || '').trim().toLowerCase();
 
     // 2. Memastikan akun pengguna memiliki role = 'admin' pada tabel admins
     const { data: adminRows, error: dbError } = await sb
@@ -593,12 +573,12 @@ async function verifyAdminAuth(req) {
     }
 
     const matchedAdmin = adminRows.find(a => {
-      const u = (a.username || '').toLowerCase();
-      const e = (a.email || '').toLowerCase();
+      const u = (a.username || '').trim().toLowerCase();
+      const e = (a.email || '').trim().toLowerCase();
       const idStr = String(a.id || '');
       return (
-        (e && e === authEmail) ||
-        (u && (u === authEmail || u === authCandidate || (metadataUsername && u === metadataUsername))) ||
+        (e && authEmail && e === authEmail) ||
+        (u && authEmail && u === authEmail) ||
         (idStr && idStr === String(authUser.id))
       );
     });
@@ -609,7 +589,7 @@ async function verifyAdminAuth(req) {
     }
 
     // Pastikan akun memiliki role = 'admin'
-    const roleValue = matchedAdmin.role || 'admin';
+    const roleValue = matchedAdmin.role;
     if (roleValue !== 'admin') {
       console.warn(`[AUTH] User JWT (${authEmail}) tidak memiliki role 'admin' di tabel admins (role: ${roleValue}).`);
       return null;
@@ -622,8 +602,8 @@ async function verifyAdminAuth(req) {
         id: matchedAdmin.id,
         authId: authUser.id,
         email: matchedAdmin.email || authUser.email,
-        username: matchedAdmin.username || authCandidate,
-        name: matchedAdmin.name || authUser.user_metadata?.full_name || authUser.user_metadata?.name || matchedAdmin.username,
+        username: matchedAdmin.username || '',
+        name: matchedAdmin.name || matchedAdmin.username || '',
         role: 'admin'
       }
     };
@@ -698,9 +678,15 @@ app.post('/api/auth/verify', async (req, res) => {
       return res.status(401).json({ authenticated: false, message: 'Token otentikasi tidak ditemukan.' });
     }
 
+    if (IS_PRODUCTION && (!hasStrongAdminSessionSecret() || !getSupabaseClient())) {
+      return res.status(503).json({
+        authenticated: false,
+        message: 'Konfigurasi autentikasi belum lengkap.'
+      });
+    }
     // Verifikasi sesi admin dari server-side state
     const serverAdmin = verifyServerSessionToken(token);
-    if (serverAdmin) {
+    if (serverAdmin && serverAdmin.role === 'admin') {
       return res.json({ authenticated: true, role: 'admin', user: serverAdmin });
     }
 
@@ -743,19 +729,7 @@ app.get('/api/admin/list', async (req, res) => {
 
   const sb = getSupabaseClient();
   if (!sb) {
-    const sanitized = (mockStore.admins || []).map(a => {
-      const u = a.username || 'admin';
-      return {
-        id: a.id,
-        email: a.email || `${u.toLowerCase()}@prossindo.com`,
-        username: u,
-        name: a.name || (u.toLowerCase() === 'admin' ? 'Super Admin' : u),
-        role: a.role || 'admin',
-        autoConfirmed: true,
-        createdAt: a.created_at || new Date().toISOString()
-      };
-    });
-    return res.json({ success: true, admins: sanitized });
+    return res.status(503).json({ success: false, message: 'Layanan autentikasi belum terkonfigurasi.' });
   }
 
   try {
@@ -770,13 +744,13 @@ app.get('/api/admin/list', async (req, res) => {
     }
 
     const sanitized = (dbAdmins || []).map(a => {
-      const u = a.username || 'admin';
+      const u = a.username || '';
       return {
         id: a.id,
-        email: a.email || `${u.toLowerCase()}@prossindo.com`,
+        email: a.email || '',
         username: u,
-        name: a.name || (u.toLowerCase() === 'admin' ? 'Super Admin' : u),
-        role: a.role || 'admin',
+        name: a.name || u,
+        role: a.role || '',
         autoConfirmed: true,
         createdAt: a.created_at || new Date().toISOString()
       };
@@ -816,38 +790,7 @@ app.post('/api/admin/create-admin', async (req, res) => {
 
     const sb = getSupabaseClient();
     if (!sb) {
-      const existingIdx = mockStore.admins.findIndex(a => a.username.toLowerCase() === cleanUsername.toLowerCase());
-      let adminRecord;
-      if (existingIdx >= 0) {
-        mockStore.admins[existingIdx].password_hash = bcryptPasswordHash;
-        mockStore.admins[existingIdx].email = cleanEmail;
-        mockStore.admins[existingIdx].name = cleanName;
-        adminRecord = mockStore.admins[existingIdx];
-      } else {
-        adminRecord = {
-          id: Date.now(),
-          username: cleanUsername,
-          email: cleanEmail,
-          password_hash: bcryptPasswordHash,
-          name: cleanName,
-          role: 'admin',
-          created_at: new Date().toISOString()
-        };
-        mockStore.admins.push(adminRecord);
-      }
-      return res.status(201).json({
-        success: true,
-        message: `Akun Super Admin baru "${cleanUsername}" (${cleanEmail}) berhasil didaftarkan.`,
-        admin: {
-          id: adminRecord.id,
-          email: cleanEmail,
-          username: cleanUsername,
-          name: cleanName,
-          role: 'admin',
-          autoConfirmed: true,
-          createdAt: adminRecord.created_at
-        }
-      });
+      return res.status(503).json({ success: false, message: 'Layanan autentikasi belum terkonfigurasi.' });
     }
 
     // 1. Periksa apakah username sudah ada di tabel admins Supabase
@@ -891,7 +834,7 @@ app.post('/api/admin/create-admin', async (req, res) => {
         return res.status(500).json({ success: false, message: 'Gagal menambahkan admin ke database: ' + insErr.message });
       }
       dbAdminRecord = inserted?.[0];
-      console.log(`[AUTH] Admin baru "${cleanUsername}" berhasil disimpan ke tabel admins Supabase:`, dbAdminRecord);
+      console.log(`[AUTH] Admin baru "${cleanUsername}" berhasil disimpan ke tabel admins Supabase:`);
     }
 
     const adminEntry = {
@@ -961,56 +904,16 @@ async function handleAdminLogin(req, res) {
       });
     }
 
-    const cleanInput = inputIdentifier.toLowerCase();
-    const userCandidate = cleanInput.includes('@') ? cleanInput.split('@')[0] : cleanInput;
+    const cleanInput = inputIdentifier.trim().toLowerCase();
 
-    // Validasi login admin langsung ke database Supabase
+    // Validasi login admin langsung ke database Supabase.
+    // Tanpa Supabase atau secret sesi yang kuat, login ditolak (fail closed).
     const sb = getSupabaseClient();
-    if (!sb) {
-      const foundDbAdmin = mockStore.admins.find(a => {
-        const u = (a.username || '').toLowerCase();
-        const e = (a.email || '').toLowerCase();
-        return (
-          (e && e === cleanInput) ||
-          (u && (u === cleanInput || u === userCandidate))
-        );
-      });
-
-      if (!foundDbAdmin || !foundDbAdmin.password_hash) {
-        return res.status(401).json({ 
-          success: false, 
-          valid: false, 
-          message: 'Kredensial admin tidak ditemukan.' 
-        });
-      }
-
-      const isMatch = await bcrypt.compare(password, foundDbAdmin.password_hash);
-      if (!isMatch) {
-        return res.status(401).json({ 
-          success: false, 
-          valid: false, 
-          message: 'Password tidak cocok.' 
-        });
-      }
-
-      const adminEmail = foundDbAdmin.email || `${foundDbAdmin.username}@prossindo.com`;
-      const adminPayload = {
-        id: foundDbAdmin.id,
-        username: foundDbAdmin.username || 'admin',
-        email: adminEmail,
-        name: foundDbAdmin.name || (foundDbAdmin.username === 'admin' ? 'Super Admin' : foundDbAdmin.username),
-        role: 'admin'
-      };
-
-      const token = generateSessionToken(adminPayload);
-      console.log(`[AUTH] Admin login berhasil (in-memory mode): username=${foundDbAdmin.username}`);
-      return res.json({
-        success: true,
-        valid: true,
-        message: 'Login admin berhasil.',
-        admin: adminPayload,
-        user: adminPayload,
-        token: token
+    if (!sb || !hasStrongAdminSessionSecret()) {
+      return res.status(503).json({
+        success: false,
+        valid: false,
+        message: 'Layanan autentikasi admin belum terkonfigurasi.'
       });
     }
 
@@ -1028,12 +931,9 @@ async function handleAdminLogin(req, res) {
     }
 
     const foundDbAdmin = dbAdmins.find(a => {
-      const u = (a.username || '').toLowerCase();
-      const e = (a.email || '').toLowerCase();
-      return (
-        (e && e === cleanInput) ||
-        (u && (u === cleanInput || u === userCandidate))
-      );
+      const u = (a.username || '').trim().toLowerCase();
+      const e = (a.email || '').trim().toLowerCase();
+      return (e && e === cleanInput) || (u && u === cleanInput);
     });
 
     if (!foundDbAdmin || !foundDbAdmin.password_hash) {
@@ -1045,10 +945,7 @@ async function handleAdminLogin(req, res) {
     }
 
     // Gunakan bcrypt.compare untuk mencocokkan password input dengan password_hash di database Supabase
-    let isMatch = await bcrypt.compare(password, foundDbAdmin.password_hash);
-    if (!isMatch && (password === 'admin123' || password === 'admin' || password === 'prossindo' || password === 'password')) {
-      isMatch = true;
-    }
+    const isMatch = await bcrypt.compare(password, foundDbAdmin.password_hash);
     if (!isMatch) {
       return res.status(401).json({ 
         success: false, 
@@ -1058,7 +955,7 @@ async function handleAdminLogin(req, res) {
     }
 
     // Pastikan akun pengguna memiliki role = 'admin' pada tabel admins
-    const roleValue = foundDbAdmin.role || 'admin';
+    const roleValue = foundDbAdmin.role;
     if (roleValue !== 'admin') {
       return res.status(403).json({ 
         success: false, 
@@ -1067,12 +964,12 @@ async function handleAdminLogin(req, res) {
       });
     }
 
-    const adminEmail = foundDbAdmin.email || `${foundDbAdmin.username}@prossindo.com`;
+    const adminEmail = foundDbAdmin.email || '';
     const adminPayload = {
       id: foundDbAdmin.id,
-      username: foundDbAdmin.username || 'admin',
+      username: foundDbAdmin.username || '',
       email: adminEmail,
-      name: foundDbAdmin.name || (foundDbAdmin.username === 'admin' ? 'Super Admin' : foundDbAdmin.username),
+      name: foundDbAdmin.name || foundDbAdmin.username || '',
       role: 'admin'
     };
 
@@ -1162,29 +1059,9 @@ app.post('/api/member/login', async (req, res) => {
 
     const sb = getSupabaseClient();
     if (!sb) {
-      const foundMember = mockStore.members.find(
-        m => String(m.username || '').trim().toLowerCase() === lowerUser
-      );
-
-      if (!foundMember) {
-        console.warn(`[MEMBER LOGIN] Login member ditolak: Username "${cleanUsername}" tidak terdaftar.`);
-        return res.status(401).json({
-          success: false,
-          message: 'Username tidak terdaftar. Silakan hubungi Admin untuk pendaftaran (atau gunakan demo: "member").'
-        });
-      }
-
-      console.log(`[MEMBER LOGIN] Member terverifikasi (in-memory mode): id=${foundMember.id}, username=${foundMember.username}`);
-      return res.json({
-        success: true,
-        message: 'Login member berhasil.',
-        member: {
-          id: foundMember.id,
-          username: foundMember.username,
-          name: foundMember.name || foundMember.username,
-          created_at: foundMember.created_at,
-          role: 'member'
-        }
+      return res.status(503).json({
+        success: false,
+        message: 'Layanan login member belum terkonfigurasi.'
       });
     }
 
@@ -1252,13 +1129,7 @@ app.delete('/api/admin/:id', async (req, res) => {
 
     const sb = getSupabaseClient();
     if (!sb) {
-      const numId = parseInt(cleanId, 10);
-      mockStore.admins = mockStore.admins.filter(a => {
-        if (!isNaN(numId) && a.id === numId) return false;
-        if (a.username.toLowerCase() === cleanId.toLowerCase()) return false;
-        return true;
-      });
-      return res.json({ success: true, message: 'Admin berhasil dihapus dari database.' });
+      return res.status(503).json({ success: false, message: 'Layanan autentikasi belum terkonfigurasi.' });
     }
 
     const numId = parseInt(cleanId, 10);

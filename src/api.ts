@@ -165,7 +165,7 @@ export async function verifyAuthApi(customToken?: string): Promise<{
     if (res.ok && data.authenticated === true) {
       return {
         authenticated: true,
-        role: data.role || data.user?.role || 'admin',
+        role: typeof data.role === 'string' ? data.role : undefined,
         user: data.user
       };
     }
@@ -480,17 +480,17 @@ export async function loginAdminApi(
 
     const data = await res.json().catch(() => ({}));
 
-    if (res.ok && data.success && data.token) {
-      const userPayload = data.admin || data.user || {};
+    const userPayload = data.admin || data.user || {};
+    if (res.ok && data.success && data.token && userPayload.role === 'admin') {
       const session: AdminSession = {
         access_token: data.token,
         token: data.token,
         user: {
           id: String(userPayload.id || ''),
-          email: userPayload.email || `${emailOrUsername.trim()}@prossindo.com`,
+          email: userPayload.email || '',
           username: userPayload.username || emailOrUsername.trim(),
-          name: userPayload.name || userPayload.username || 'Super Admin',
-          role: 'admin'
+          name: userPayload.name || userPayload.username || '',
+          role: userPayload.role
         }
       };
 

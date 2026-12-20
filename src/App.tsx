@@ -144,12 +144,12 @@ export default function App() {
             const verifyRes = await verifyAuthApi(token);
             if (verifyRes.authenticated && verifyRes.role === 'admin') {
               const serverUser = verifyRes.user || parsed?.user || {};
-              const email = serverUser.email || (serverUser.username ? `${serverUser.username.toLowerCase()}@prossindo.com` : '');
+              const email = serverUser.email || '';
               const name = serverUser.name || serverUser.username || (email ? email.split('@')[0] : 'Admin');
               const adminUser: CurrentUser = {
                 role: 'admin',
                 email,
-                username: serverUser.username || (email ? email.split('@')[0] : 'admin'),
+                username: serverUser.username || '',
                 name
               };
               setCurrentUser(adminUser);
@@ -202,8 +202,9 @@ export default function App() {
               }
             } catch (err) {
               console.warn('[AUTH] Gagal memverifikasi sesi member tersimpan:', err);
-              // Jika verifikasi gagal karena koneksi, tetap izinkan fallback jika sudah ada sesi
-              setCurrentUser(parsedUser);
+              // Verifikasi gagal berarti sesi member tidak diterima (fail closed).
+              localStorage.removeItem('currentUser');
+              setCurrentUser(null);
               setCurrentView('catalog');
             }
           } else if (parsedUser && parsedUser.role === 'admin') {
@@ -251,13 +252,13 @@ export default function App() {
     const res = await loginAdminApi(identifier, pass);
     setAdminLoginLoading(false);
 
-    if (res.success && res.session) {
+    if (res.success && res.session && res.session.user.role === 'admin') {
       const user = res.session.user;
       const adminUser: CurrentUser = {
         role: 'admin',
         email: user.email,
-        username: user.username || user.email.split('@')[0],
-        name: user.name || user.email.split('@')[0]
+        username: user.username || '',
+        name: user.name || user.username || ''
       };
       setCurrentUser(adminUser);
       localStorage.setItem('currentUser', JSON.stringify(adminUser));
