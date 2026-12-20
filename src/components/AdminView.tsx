@@ -1,5 +1,5 @@
-import React, { useState, useRef } from 'react';
-import { AdminAccount, CurrentUser, Freelancer, Member, WaLead } from '../types';
+import React, { useEffect, useState, useRef } from 'react';
+import { AdminAccount, CurrentUser, Freelancer, Member, MemberLoginRequest, WaLead } from '../types';
 import { testWaConnectionApi } from '../api';
 import { 
   ShieldCheck, 
@@ -18,7 +18,11 @@ import {
   CheckCircle2, 
   UserPlus,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  KeyRound,
+  Clock3,
+  Ban,
+  LogOut
 } from 'lucide-react';
 
 interface AdminViewProps {
@@ -26,6 +30,7 @@ interface AdminViewProps {
   freelancers: Freelancer[];
   members: Member[];
   admins: AdminAccount[];
+  memberLoginRequests: MemberLoginRequest[];
   waLeads: WaLead[];
   adminWa: string;
   loading: boolean;
@@ -40,9 +45,19 @@ interface AdminViewProps {
     newImageFiles: Array<{ image: string; name?: string }>;
   }) => Promise<boolean>;
   onDeleteFreelancer: (id: number | string) => Promise<boolean>;
-  onCreateAdmin: (data: { email: string; password: string; name: string; username: string }) => Promise<boolean>;
+  onCreateAdmin: (data: { email?: string; password: string; name: string; username: string }) => Promise<boolean>;
+  onSetAdminStatus: (id: number | string, isActive: boolean) => Promise<boolean>;
   onDeleteAdmin: (id: number | string) => Promise<boolean>;
-  onCreateMember: (username: string, name: string) => Promise<boolean>;
+  onChangeCredentials: (data: {
+    currentPassword: string;
+    newUsername?: string;
+    newPassword?: string;
+  }) => Promise<boolean>;
+  onDecideMemberLoginRequest: (id: string, decision: 'approve' | 'reject') => Promise<boolean>;
+  onRefreshMemberLoginRequests: () => Promise<void>;
+  onCreateMember: (username: string, name: string, email?: string) => Promise<boolean>;
+  onSetMemberStatus: (id: number | string, isActive: boolean) => Promise<boolean>;
+  onRevokeMemberSessions: (id: number | string) => Promise<boolean>;
   onDeleteMember: (username: string) => Promise<boolean>;
   onDeleteLead: (id: number | string) => Promise<boolean>;
   onOpenEditWaModal: () => void;
@@ -55,14 +70,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
   freelancers,
   members,
   admins,
+  memberLoginRequests,
   waLeads,
   adminWa,
   loading,
   onSaveFreelancer,
   onDeleteFreelancer,
   onCreateAdmin,
+  onSetAdminStatus,
   onDeleteAdmin,
+  onChangeCredentials,
+  onDecideMemberLoginRequest,
+  onRefreshMemberLoginRequests,
   onCreateMember,
+  onSetMemberStatus,
+  onRevokeMemberSessions,
   onDeleteMember,
   onDeleteLead,
   onOpenEditWaModal,
@@ -90,7 +112,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
   // Member Form state
   const [newMemberUsername, setNewMemberUsername] = useState('');
   const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberEmail, setNewMemberEmail] = useState('');
   const [creatingMember, setCreatingMember] = useState(false);
+
+  // Credential form state
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [changingCredentials, setChangingCredentials] = useState(false);
+  const [decidingRequestId, setDecidingRequestId] = useState<string | null>(null);
+
+  const isSuperAdmin = currentUser.role === 'super_admin';
+
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    onRefreshMemberLoginRequests();
+    const timer = window.setInterval(onRefreshMemberLoginRequests, 10000);
+    return () => window.clearInterval(timer);
+  }, [isSuperAdmin, onRefreshMemberLoginRequests]);
 
   const [refreshingLeads, setRefreshingLeads] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -271,14 +311,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleCreateAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminEmail.trim() || !adminPassword || !adminName.trim()) return;
+    if (!adminUsername.trim() || !adminPassword || !adminName.trim()) return;
 
     setCreatingAdmin(true);
     const ok = await onCreateAdmin({
-      email: adminEmail.trim(),
+      email: adminEmail.trim() || undefined,
       password: adminPassword,
       name: adminName.trim(),
-      username: (adminUsername.trim() || adminEmail.split('@')[0]).trim()
+      username: adminUsername.trim().toLowerCase()
     });
     setCreatingAdmin(false);
 
@@ -296,15 +336,51 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
     setCreatingMember(true);
     const ok = await onCreateMember(
-      newMemberUsername.trim(),
-      newMemberName.trim() || newMemberUsername.trim()
+      newMemberUsername.trim().toLowerCase(),
+      newMemberName.trim() || newMemberUsername.trim().toLowerCase(),
+      newMemberEmail.trim() || undefined
     );
     setCreatingMember(false);
 
     if (ok) {
       setNewMemberUsername('');
       setNewMemberName('');
+      setNewMemberEmail('');
     }
+  };
+
+  const handleChangeCredentialsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentPassword) return;
+    if (newPassword && newPassword !== confirmNewPassword) {
+      onShowToast?.('Password baru dan konfirmasinya tidak sama.', 'error');
+      return;
+    }
+    if (!newUsername.trim() && !newPassword) {
+      onShowToast?.('Isi username baru dan/atau password baru.', 'error');
+      return;
+    }
+
+    setChangingCredentials(true);
+    const ok = await onChangeCredentials({
+      currentPassword,
+      newUsername: newUsername.trim().toLowerCase() || undefined,
+      newPassword: newPassword || undefined
+    });
+    setChangingCredentials(false);
+
+    if (ok) {
+      setCurrentPassword('');
+      setNewUsername('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+    }
+  };
+
+  const handleDecideRequest = async (id: string, decision: 'approve' | 'reject') => {
+    setDecidingRequestId(id);
+    await onDecideMemberLoginRequest(id, decision);
+    setDecidingRequestId(null);
   };
 
   const handleRefreshLeadsClick = async () => {
@@ -321,7 +397,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 font-bold text-xs border border-blue-400/20 mb-3">
               <ShieldCheck className="w-3.5 h-3.5 text-blue-400" />
-              <span>Super Admin Workspace</span>
+              <span>{isSuperAdmin ? 'SuperAdmin Workspace' : 'Admin Workspace'}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
               Dashboard Manajemen PROSS INDO
@@ -341,10 +417,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
               <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
-                Total Member
+                {isSuperAdmin ? 'Total Member' : 'Antrean Persetujuan'}
               </span>
               <span className="text-2xl sm:text-3xl font-black mt-1 block">
-                {members.length}
+                {isSuperAdmin ? members.length : '-'}
               </span>
             </div>
 
@@ -398,6 +474,143 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <span>Ubah Nomor WA</span>
           </button>
         </div>
+      </div>
+
+      {isSuperAdmin && (
+        <div className="bg-white rounded-3xl p-6 sm:p-7 border border-blue-200/80 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+                <Clock3 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-slate-900 text-base">
+                  Antrean Persetujuan Login Member ({memberLoginRequests.length})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Cocokkan kode 6 digit dengan kode yang tampil di perangkat member sebelum menyetujui.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onRefreshMemberLoginRequests}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Muat Ulang</span>
+            </button>
+          </div>
+
+          {memberLoginRequests.length === 0 ? (
+            <div className="p-6 text-center text-slate-400 text-xs font-medium">
+              Belum ada permintaan login member yang menunggu persetujuan.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {memberLoginRequests.map((request) => (
+                <div key={request.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-black text-slate-900 truncate">{request.name}</div>
+                      <div className="text-xs text-slate-500 truncate">@{request.username}</div>
+                    </div>
+                    <div className="rounded-xl bg-slate-900 text-white px-3 py-2 text-center shrink-0">
+                      <div className="text-[9px] font-bold uppercase tracking-widest text-slate-300">Kode</div>
+                      <div className="text-lg font-black tracking-[0.2em]">{request.matching_code}</div>
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-slate-500 leading-relaxed">
+                    <div>Waktu: {new Date(request.created_at).toLocaleString('id-ID')}</div>
+                    <div>Kedaluwarsa: {new Date(request.expires_at).toLocaleTimeString('id-ID')}</div>
+                    {request.ip_address && <div>IP: {request.ip_address}</div>}
+                    {request.user_agent && <div className="truncate" title={request.user_agent}>Perangkat: {request.user_agent}</div>}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={decidingRequestId === request.id}
+                      onClick={() => handleDecideRequest(request.id, 'approve')}
+                      className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      {decidingRequestId === request.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                      <span>Setujui</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={decidingRequestId === request.id}
+                      onClick={() => handleDecideRequest(request.id, 'reject')}
+                      className="py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>Tolak</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
+        <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
+          <div className="p-2 rounded-xl bg-slate-900 text-white">
+            <KeyRound className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="font-black text-slate-900 text-base">Ubah Kredensial Saya</h3>
+            <p className="text-[11px] text-slate-500">
+              Username saat ini: <strong>{currentUser.username}</strong>. Password lama wajib diisi; sesi lain akan dicabut.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleChangeCredentialsSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <input
+            type="password"
+            required
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Password lama..."
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+          />
+          <input
+            type="text"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            value={newUsername}
+            onChange={(e) => setNewUsername(e.target.value)}
+            placeholder="Username baru (opsional)..."
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+          />
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Password baru kuat (opsional, min. 12 karakter)..."
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+          />
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={confirmNewPassword}
+            onChange={(e) => setConfirmNewPassword(e.target.value)}
+            placeholder="Ulangi password baru..."
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
+          />
+          <button
+            type="submit"
+            disabled={changingCredentials || !currentPassword || (!newUsername.trim() && !newPassword)}
+            className="md:col-span-2 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+          >
+            {changingCredentials ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+            <span>Simpan Kredensial Baru</span>
+          </button>
+        </form>
       </div>
 
       {/* SECTION 1: KELOLA TALENTA FREELANCER (SUPABASE STORAGE) */}
@@ -712,7 +925,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
-      {/* SECTION 2: KELOLA AKUN SUPER ADMIN & MEMBER */}
+      {/* SECTION 2: KELOLA AKUN ADMIN & MEMBER — HANYA SUPERADMIN */}
+      {isSuperAdmin && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
         {/* Kelola Akun Super Admin */}
         <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">
@@ -722,7 +936,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
             <div>
               <h3 className="font-black text-slate-900 text-base">
-                Kelola Super Admin Supabase
+                Kelola Admin
               </h3>
             </div>
           </div>
@@ -730,24 +944,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {/* Form Buat Admin Baru */}
           <form onSubmit={handleCreateAdminSubmit} className="space-y-3.5 mb-6 p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
             <span className="text-xs font-extrabold text-slate-800 block">
-              Tambah Akun Super Admin Baru
+              Tambah Akun Admin Baru
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input
-                type="email"
+                type="text"
                 required
-                value={adminEmail}
-                onChange={(e) => setAdminEmail(e.target.value)}
-                placeholder="Email admin..."
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={adminUsername}
+                onChange={(e) => setAdminUsername(e.target.value)}
+                placeholder="Username admin..."
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
               />
               <input
                 type="password"
                 required
+                autoComplete="new-password"
                 value={adminPassword}
                 onChange={(e) => setAdminPassword(e.target.value)}
-                placeholder="Password..."
+                placeholder="Password kuat min. 12 karakter..."
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
               />
             </div>
@@ -762,55 +980,75 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
               />
               <input
-                type="text"
-                value={adminUsername}
-                onChange={(e) => setAdminUsername(e.target.value)}
-                placeholder="Username (opsional)..."
+                type="email"
+                autoComplete="off"
+                value={adminEmail}
+                onChange={(e) => setAdminEmail(e.target.value)}
+                placeholder="Email admin (opsional)..."
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-blue-600"
               />
             </div>
 
             <button
               type="submit"
-              disabled={creatingAdmin || !adminEmail.trim() || !adminPassword || !adminName.trim()}
+              disabled={creatingAdmin || !adminUsername.trim() || !adminPassword || !adminName.trim()}
               className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
             >
               {creatingAdmin ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
-              <span>Buat Akun Super Admin</span>
+              <span>Buat Akun Admin</span>
             </button>
           </form>
 
-          {/* List Super Admin */}
-          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+          {/* List Admin */}
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
             {admins.map((adm) => {
-              const isMe = adm.email === currentUser.email || adm.username === currentUser.username;
+              const isMe = adm.username === currentUser.username;
+              const isActive = adm.is_active !== false;
               return (
                 <div
-                  key={adm.id || adm.email}
-                  className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs"
+                  key={adm.id || adm.username}
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs"
                 >
-                  <div className="min-w-0 pr-2">
-                    <div className="flex items-center gap-1.5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bold text-slate-900 truncate">
-                        {adm.name || adm.username || adm.email}
+                        {adm.name || adm.username}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-black text-white ${adm.role === 'super_admin' ? 'bg-blue-600' : 'bg-slate-500'}`}>
+                        {adm.role === 'super_admin' ? 'SuperAdmin' : 'Admin'}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                        {isActive ? 'Aktif' : 'Nonaktif'}
                       </span>
                       {isMe && (
-                        <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-blue-600 text-white">
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-slate-900 text-white">
                           Sesi Anda
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-500 truncate">{adm.email}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      @{adm.username}{adm.email ? ` · ${adm.email}` : ''}
+                    </p>
                   </div>
 
                   {!isMe && (
-                    <button
-                      onClick={() => setDeleteConfirmation({ type: 'admin', id: adm.id || adm.email, name: adm.name || adm.username || adm.email || 'Admin' })}
-                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                      title="Hapus Admin"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onSetAdminStatus(adm.id, !isActive)}
+                        className="px-2 py-1.5 text-[10px] font-bold text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                      >
+                        {isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirmation({ type: 'admin', id: adm.id, name: adm.name || adm.username })}
+                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Hapus Admin"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               );
@@ -848,6 +1086,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
               placeholder="Nama Member"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-emerald-600"
             />
+            <input
+              type="email"
+              value={newMemberEmail}
+              onChange={(e) => setNewMemberEmail(e.target.value)}
+              placeholder="Email member (opsional, bukan untuk login)"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-emerald-600"
+            />
             <button
               type="submit"
               disabled={creatingMember || !newMemberUsername.trim()}
@@ -859,36 +1104,67 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </form>
 
           {/* List Member */}
-          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
             {members.length === 0 ? (
               <div className="p-6 text-center text-slate-400 text-xs">
                 Belum ada data member terdaftar.
               </div>
             ) : (
-              members.map((m) => (
-                <div
-                  key={m.username}
-                  className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs"
-                >
-                  <div>
-                    <span className="font-bold text-slate-900">{m.username}</span>
-                    {m.name && m.name !== m.username && (
-                      <span className="text-slate-500 text-[11px] ml-2">({m.name})</span>
-                    )}
-                  </div>
-                  <button
-                    onClick={() => setDeleteConfirmation({ type: 'member', id: m.username, name: m.name || m.username })}
-                    className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                    title="Hapus Member"
+              members.map((m) => {
+                const isActive = m.is_active !== false;
+                return (
+                  <div
+                    key={m.id || m.username}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-slate-900 truncate">{m.name || m.username}</span>
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                          {isActive ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        @{m.username}{m.email ? ` · ${m.email}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {m.id !== undefined && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onSetMemberStatus(m.id!, !isActive)}
+                            className="px-2 py-1.5 text-[10px] font-bold text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                          >
+                            {isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRevokeMemberSessions(m.id!)}
+                            className="p-1.5 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                            title="Cabut semua sesi member"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirmation({ type: 'member', id: m.username, name: m.name || m.username })}
+                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Hapus Member"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
       </div>
+      )}
 
       {/* SECTION 3: RIWAYAT LEAD WHATSAPP */}
       <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs">

@@ -13,36 +13,53 @@ export interface Member {
   id?: number | string;
   username: string;
   name?: string;
+  email?: string | null;
+  is_active?: boolean;
   created_at?: string;
 }
 
+export type AdminRole = 'super_admin' | 'admin';
+
 export interface AdminAccount {
   id: number | string;
-  email: string;
-  username?: string;
+  email?: string;
+  username: string;
   name?: string;
-  role?: string;
-  autoConfirmed?: boolean;
-  createdAt?: string;
+  role: AdminRole;
+  is_active?: boolean;
+  createdAt?: string | null;
 }
 
 export interface AdminSession {
   access_token: string;
   token?: string;
   user: {
-    id?: string;
-    email: string;
+    id?: string | number;
+    email?: string;
     name?: string;
-    username?: string;
-    role?: string;
+    username: string;
+    role: AdminRole;
+    is_active?: boolean;
   };
 }
 
 export interface CurrentUser {
-  role: 'member' | 'admin';
+  role: 'member' | AdminRole;
   email?: string;
   username: string;
   name: string;
+}
+
+export interface MemberLoginRequest {
+  id: string;
+  member_id: string;
+  username: string;
+  name: string;
+  matching_code: string;
+  ip_address?: string;
+  user_agent?: string;
+  created_at: string;
+  expires_at: string;
 }
 
 export interface WaLead {

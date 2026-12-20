@@ -17,7 +17,7 @@ import {
 interface AdminLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onLogin: (identifier: string, pass: string) => Promise<boolean>;
+  onLogin: (username: string, pass: string) => Promise<boolean>;
   loading: boolean;
 }
 
@@ -27,7 +27,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   onLogin,
   loading
 }) => {
-  const [identifier, setIdentifier] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
@@ -35,10 +35,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!identifier.trim() || !password) return;
-    const ok = await onLogin(identifier.trim(), password);
+    if (!username.trim() || !password) return;
+    const ok = await onLogin(username.trim().toLowerCase(), password);
     if (ok) {
-      setIdentifier('');
+      setUsername('');
       setPassword('');
     }
   };
@@ -62,22 +62,22 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">Super Admin Portal</h3>
+            <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">Admin / SuperAdmin Portal</h3>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Email atau Username
+              Username
             </label>
             <input
               type="text"
               required
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="Masukkan email/username"
-              className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-sm transition-all"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Masukkan username admin"
+              autoComplete="username" autoCapitalize="none" autoCorrect="off" className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-sm transition-all"
             />
           </div>
 
@@ -91,7 +91,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Masukkan kata sandi admin"
+                placeholder="Masukkan password admin" autoComplete="current-password"
                 className="w-full px-4 py-3 pr-11 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-sm transition-all"
               />
               <button
@@ -104,14 +104,14 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-slate-400 mt-1.5">
-              Sistem dilindungi rate limiter maksimal 5 kali percobaan login per 15 menit.
+              Login dilindungi batas percobaan dan penguncian sementara setelah kegagalan berulang.
             </p>
           </div>
 
           <div className="pt-2">
             <button
               type="submit"
-              disabled={loading || !identifier.trim() || !password}
+              disabled={loading || !username.trim() || !password}
               className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white font-bold text-sm shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.99]"
             >
               {loading ? (

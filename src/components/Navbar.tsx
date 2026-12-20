@@ -17,7 +17,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   if (currentView === 'login') return null;
 
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs transition-all">
@@ -55,7 +55,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="truncate">{currentUser.name || currentUser.username}</span>
               {isAdmin && (
                 <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded-md bg-blue-600 text-white shrink-0 hidden sm:inline-block">
-                  Admin
+                  {currentUser.role === 'super_admin' ? 'SuperAdmin' : 'Admin'}
                 </span>
               )}
             </div>

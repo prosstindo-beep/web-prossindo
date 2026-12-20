@@ -1,4 +1,4 @@
-import { AdminAccount, AdminSession, Member } from './types';
+import { AdminAccount, AdminRole, AdminSession, Member, MemberLoginRequest } from './types';
 
 export function getApiBaseUrl(): string {
   if (typeof window !== 'undefined') {
@@ -471,8 +471,42 @@ export async function uploadFreelancerImagesToStorage(
 // ADMIN AUTH & MANAGEMENT API (/api/admin/*)
 // ==========================================
 
+function storeAdminSessionFromResponse(data: any): AdminSession | null {
+  const userPayload = data?.admin || data?.user || {};
+  const token = data?.session?.access_token || data?.session?.token || data?.token;
+  const role = userPayload.role as AdminRole;
+
+  if (
+    !data?.success ||
+    !token ||
+    typeof token !== 'string' ||
+    !['super_admin', 'admin'].includes(role) ||
+    !userPayload.username
+  ) {
+    return null;
+  }
+
+  const session: AdminSession = {
+    access_token: token,
+    token,
+    user: {
+      id: userPayload.id,
+      email: userPayload.email || '',
+      username: userPayload.username,
+      name: userPayload.name || userPayload.username,
+      role,
+      is_active: userPayload.is_active
+    }
+  };
+
+  clearMemberSession();
+  localStorage.setItem('supabase_admin_session', JSON.stringify(session));
+  localStorage.setItem('admin_token', token);
+  return session;
+}
+
 export async function loginAdminApi(
-  emailOrUsername: string,
+  username: string,
   password: string
 ): Promise<{
   success: boolean;
@@ -486,41 +520,63 @@ export async function loginAdminApi(
         'Content-Type': 'application/json',
         'Accept': 'application/json'
       },
-      body: JSON.stringify({ emailOrUsername, password })
+      body: JSON.stringify({ username: username.trim().toLowerCase(), password })
     });
 
     const data = await res.json().catch(() => ({}));
-
-    const userPayload = data.admin || data.user || {};
-    if (res.ok && data.success && data.token && userPayload.role === 'admin') {
-      const session: AdminSession = {
-        access_token: data.token,
-        token: data.token,
-        user: {
-          id: String(userPayload.id || ''),
-          email: userPayload.email || '',
-          username: userPayload.username || emailOrUsername.trim(),
-          name: userPayload.name || userPayload.username || '',
-          role: userPayload.role
-        }
-      };
-
-      clearMemberSession();
-      localStorage.setItem('supabase_admin_session', JSON.stringify(session));
-      localStorage.setItem('admin_token', data.token);
+    const session = res.ok ? storeAdminSessionFromResponse(data) : null;
+    if (session) {
       return { success: true, session };
     }
 
     return {
       success: false,
-      message: data.message || 'Kredensial login admin tidak valid.'
+      message: data.message || 'Username atau password tidak cocok.'
     };
   } catch (err: any) {
     console.error('[ADMIN LOGIN] Error login admin API:', err);
     return {
       success: false,
-      message: err.message || 'Gagal menghubungi server untuk autentikasi admin.'
+      message: 'Gagal menghubungi server untuk autentikasi admin.'
     };
+  }
+}
+
+export async function changeAdminCredentialsApi(data: {
+  currentPassword: string;
+  newUsername?: string;
+  newPassword?: string;
+}): Promise<{
+  success: boolean;
+  session?: AdminSession;
+  message?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/me/credentials`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...getAuthHeaders()
+      },
+      body: JSON.stringify({
+        current_password: data.currentPassword,
+        new_username: data.newUsername?.trim().toLowerCase() || undefined,
+        new_password: data.newPassword || undefined
+      })
+    });
+    const resData = await res.json().catch(() => ({}));
+    const session = res.ok ? storeAdminSessionFromResponse(resData) : null;
+    if (session) {
+      return { success: true, session, message: resData.message };
+    }
+    return {
+      success: false,
+      message: resData.message || 'Gagal mengubah kredensial admin.'
+    };
+  } catch (err: any) {
+    console.error('[ADMIN CREDENTIALS] Error mengubah kredensial:', err);
+    return { success: false, message: 'Terjadi kesalahan jaringan saat mengubah kredensial.' };
   }
 }
 
@@ -546,7 +602,7 @@ export async function fetchAdminsApi(): Promise<AdminAccount[]> {
 }
 
 export async function createAdminApi(data: {
-  email: string;
+  email?: string;
   password: string;
   name: string;
   username: string;
@@ -562,27 +618,47 @@ export async function createAdminApi(data: {
         'Accept': 'application/json',
         ...getAuthHeaders()
       },
-      body: JSON.stringify(data)
+      body: JSON.stringify({
+        username: data.username.trim().toLowerCase(),
+        name: data.name.trim(),
+        password: data.password,
+        email: data.email?.trim().toLowerCase() || undefined
+      })
     });
 
     const resData = await res.json().catch(() => ({}));
-    if (res.ok && resData.success) {
-      return {
-        success: true,
-        message: resData.message || 'Admin baru berhasil dibuat di database'
-      };
-    }
-
     return {
-      success: false,
-      message: resData.message || 'Gagal membuat admin baru.'
+      success: Boolean(res.ok && resData.success),
+      message: resData.message || (res.ok ? 'Admin baru berhasil dibuat.' : 'Gagal membuat admin baru.')
     };
   } catch (err: any) {
     console.error('[CREATE ADMIN] Error membuat admin:', err);
+    return { success: false, message: 'Terjadi kesalahan jaringan saat membuat admin.' };
+  }
+}
+
+export async function setAdminStatusApi(
+  id: string | number,
+  isActive: boolean
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...getAuthHeaders()
+      },
+      body: JSON.stringify({ is_active: isActive })
+    });
+    const data = await res.json().catch(() => ({}));
     return {
-      success: false,
-      message: err.message || 'Terjadi kesalahan jaringan saat membuat admin.'
+      success: Boolean(res.ok && data.success),
+      message: data.message || 'Gagal mengubah status admin.'
     };
+  } catch (err) {
+    console.error('[ADMIN STATUS] Error mengubah status admin:', err);
+    return { success: false, message: 'Terjadi kesalahan jaringan saat mengubah status admin.' };
   }
 }
 
@@ -600,109 +676,270 @@ export async function deleteAdminApi(id: string | number): Promise<{
     });
 
     const resData = await res.json().catch(() => ({}));
-    if (res.ok && resData.success) {
-      return {
-        success: true,
-        message: resData.message || 'Admin berhasil dihapus dari database'
-      };
-    }
-
     return {
-      success: false,
+      success: Boolean(res.ok && resData.success),
       message: resData.message || 'Gagal menghapus admin.'
     };
   } catch (err: any) {
     console.error('[DELETE ADMIN] Error menghapus admin:', err);
-    return {
-      success: false,
-      message: err.message || 'Terjadi kesalahan jaringan saat menghapus admin.'
-    };
+    return { success: false, message: 'Terjadi kesalahan jaringan saat menghapus admin.' };
   }
 }
 
 // ==========================================
-// MEMBER AUTH API (/api/member/login)
+// MEMBER USERNAME + SUPERADMIN APPROVAL API
 // ==========================================
+
+export type MemberIdentity = Member & {
+  role: 'member';
+  is_active?: boolean;
+};
 
 export interface MemberSession {
   access_token: string;
   token: string;
   expires_at?: string;
-  user: Member & { role: 'member' };
+  user: MemberIdentity;
 }
 
-export async function loginMemberApi(
-  username: string
-): Promise<{
+export interface MemberLoginPollResult {
   success: boolean;
-  member?: Member & { role: 'member' };
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'consumed';
+  member?: MemberIdentity;
   session?: MemberSession;
   token?: string;
   expiresAt?: string;
   message?: string;
+}
+
+function getOrCreateDeviceId(): string {
+  const key = 'prossindo_device_id';
+  let deviceId = localStorage.getItem(key) || '';
+  if (deviceId.length < 16) {
+    deviceId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(key, deviceId);
+  }
+  return deviceId;
+}
+
+export async function requestMemberLoginApi(username: string): Promise<{
+  success: boolean;
+  status?: string;
+  requestToken?: string;
+  matchingCode?: string;
+  expiresAt?: string;
+  message: string;
 }> {
-  const cleanUsername = username.trim();
+  const cleanUsername = username.trim().toLowerCase();
   if (!cleanUsername) {
-    return { success: false, message: 'Username tidak boleh kosong.' };
+    return { success: false, message: 'Isi username member terlebih dahulu.' };
   }
 
   try {
-    const res = await fetch(`${API_BASE}/api/member/login`, {
+    const res = await fetch(`${API_BASE}/api/member/login-request`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json'
       },
-      body: JSON.stringify({ username: cleanUsername })
+      body: JSON.stringify({
+        username: cleanUsername,
+        device_id: getOrCreateDeviceId()
+      })
     });
-
     const data = await res.json().catch(() => ({}));
-    const memberPayload = data.member || data.user || {};
-    const token = data.session?.access_token || data.session?.token || data.token;
-    const expiresAt = data.session?.expires_at || data.expires_at;
 
-    if (
-      res.ok &&
-      data.success &&
-      memberPayload.role === 'member' &&
-      typeof token === 'string' &&
-      token.trim()
-    ) {
-      const member: Member & { role: 'member' } = {
-        id: memberPayload.id,
-        username: memberPayload.username,
-        name: memberPayload.name || memberPayload.username,
-        created_at: memberPayload.created_at,
-        role: 'member'
-      };
-      const session: MemberSession = {
-        access_token: token,
-        token,
-        expires_at: expiresAt,
-        user: member
-      };
-
-      clearAdminSession();
-      localStorage.setItem('prossindo_member_session', JSON.stringify(session));
-
+    if (res.ok && data.success && data.request_token && data.matching_code) {
       return {
         success: true,
-        member,
-        session,
-        token,
-        expiresAt
+        status: data.status,
+        requestToken: data.request_token,
+        matchingCode: data.matching_code,
+        expiresAt: data.expires_at,
+        message: data.message || 'Permintaan masuk diterima. Tunggu persetujuan SuperAdmin.'
       };
     }
 
     return {
       success: false,
-      message: data.message || 'Username tidak terdaftar. Silakan hubungi Admin untuk pendaftaran.'
+      message: data.message || 'Permintaan masuk belum dapat dibuat. Coba lagi sebentar lagi.'
     };
-  } catch (err: any) {
-    console.error('[MEMBER LOGIN] Error login member API:', err);
+  } catch (err) {
+    console.error('[MEMBER LOGIN] Error membuat permintaan masuk:', err);
     return {
       success: false,
-      message: err.message || 'Gagal menghubungi server untuk login member.'
+      message: 'Koneksi bermasalah. Permintaan masuk belum tentu terkirim. Periksa internet lalu coba lagi.'
     };
+  }
+}
+
+function storeMemberSessionFromResponse(data: any): MemberLoginPollResult | null {
+  const memberPayload = data?.member || data?.user || {};
+  const token = data?.session?.access_token || data?.session?.token || data?.token;
+  const expiresAt = data?.session?.expires_at || data?.expires_at;
+
+  if (
+    !data?.success ||
+    data.status !== 'approved' ||
+    memberPayload.role !== 'member' ||
+    !memberPayload.username ||
+    typeof token !== 'string' ||
+    !token.trim()
+  ) {
+    return null;
+  }
+
+  const member: MemberIdentity = {
+    id: memberPayload.id,
+    username: memberPayload.username,
+    name: memberPayload.name || memberPayload.username,
+    email: memberPayload.email || null,
+    is_active: memberPayload.is_active,
+    created_at: memberPayload.created_at,
+    role: 'member'
+  };
+  const session: MemberSession = {
+    access_token: token,
+    token,
+    expires_at: expiresAt,
+    user: member
+  };
+
+  clearAdminSession();
+  localStorage.setItem('prossindo_member_session', JSON.stringify(session));
+
+  return {
+    success: true,
+    status: 'approved',
+    member,
+    session,
+    token,
+    expiresAt,
+    message: data.message
+  };
+}
+
+export async function pollMemberLoginApi(requestToken: string): Promise<MemberLoginPollResult> {
+  try {
+    const res = await fetch(`${API_BASE}/api/member/login-request/status`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({ request_token: requestToken })
+    });
+    const data = await res.json().catch(() => ({}));
+    const stored = res.ok ? storeMemberSessionFromResponse(data) : null;
+    if (stored) return stored;
+
+    const status = ['pending', 'rejected', 'expired', 'consumed'].includes(data.status)
+      ? data.status
+      : 'pending';
+    return {
+      success: Boolean(res.ok && data.success),
+      status,
+      message: data.message || 'Menunggu persetujuan SuperAdmin.'
+    };
+  } catch (err) {
+    console.error('[MEMBER LOGIN] Error memeriksa status persetujuan:', err);
+    return {
+      success: false,
+      status: 'pending',
+      message: 'Koneksi bermasalah. Status persetujuan belum dapat diperiksa.'
+    };
+  }
+}
+
+export async function fetchMemberLoginRequestsApi(): Promise<MemberLoginRequest[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/member-login-requests`, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json',
+        ...getAuthHeaders()
+      }
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data.success && Array.isArray(data.requests) ? data.requests : [];
+  } catch (err) {
+    console.error('[MEMBER LOGIN] Error memuat antrean persetujuan:', err);
+    return [];
+  }
+}
+
+export async function decideMemberLoginRequestApi(
+  id: string,
+  decision: 'approve' | 'reject'
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/admin/member-login-requests/${encodeURIComponent(id)}/${decision}`,
+      {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          ...getAuthHeaders()
+        }
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && data.success),
+      message: data.message || 'Gagal memutuskan permintaan masuk.'
+    };
+  } catch (err) {
+    console.error('[MEMBER LOGIN] Error memutuskan permintaan:', err);
+    return { success: false, message: 'Terjadi kesalahan jaringan saat memutuskan permintaan.' };
+  }
+}
+
+export async function revokeMemberSessionsApi(
+  id: string | number
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/members/${encodeURIComponent(id)}/revoke-sessions`, {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/json',
+        ...getAuthHeaders()
+      }
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && data.success),
+      message: data.message || 'Gagal mencabut sesi member.'
+    };
+  } catch (err) {
+    console.error('[MEMBER LOGIN] Error mencabut sesi member:', err);
+    return { success: false, message: 'Terjadi kesalahan jaringan saat mencabut sesi member.' };
+  }
+}
+
+export async function setMemberStatusApi(
+  id: string | number,
+  isActive: boolean
+): Promise<{ success: boolean; message?: string; member?: Member }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/members/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...getAuthHeaders()
+      },
+      body: JSON.stringify({ is_active: isActive })
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && data.success),
+      message: data.message || 'Gagal mengubah status member.',
+      member: data.member
+    };
+  } catch (err) {
+    console.error('[MEMBER LOGIN] Error mengubah status member:', err);
+    return { success: false, message: 'Terjadi kesalahan jaringan saat mengubah status member.' };
   }
 }

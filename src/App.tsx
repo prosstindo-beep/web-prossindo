@@ -4,6 +4,7 @@ import {
   CurrentUser, 
   Freelancer, 
   Member, 
+  MemberLoginRequest,
   ToastMessage, 
   WaLead 
 } from './types';
@@ -12,9 +13,16 @@ import {
   getWaConfig, 
   saveWaConfig, 
   loginAdminApi, 
-  loginMemberApi, 
+  changeAdminCredentialsApi,
+  requestMemberLoginApi,
+  pollMemberLoginApi,
+  fetchMemberLoginRequestsApi,
+  decideMemberLoginRequestApi,
+  revokeMemberSessionsApi,
+  setMemberStatusApi,
   fetchAdminsApi, 
   createAdminApi, 
+  setAdminStatusApi,
   deleteAdminApi, 
   uploadFreelancerImagesToStorage,
   verifyAuthApi,
@@ -44,6 +52,7 @@ export default function App() {
   const [freelancers, setFreelancers] = useState<Freelancer[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [admins, setAdmins] = useState<AdminAccount[]>([]);
+  const [memberLoginRequests, setMemberLoginRequests] = useState<MemberLoginRequest[]>([]);
   const [waLeads, setWaLeads] = useState<WaLead[]>([]);
   const [adminWa, setAdminWa] = useState<string>('6285111029242');
 
@@ -92,6 +101,7 @@ export default function App() {
     setFreelancers([]);
     setMembers([]);
     setAdmins([]);
+    setMemberLoginRequests([]);
     setWaLeads([]);
     setSelectedTalent(null);
     setCurrentView('login');
@@ -115,12 +125,24 @@ export default function App() {
     setCatalogLoading(false);
   }, [clearSessionAndRequireLogin]);
 
-  // Fetch Admin-only Data Collections
-  const loadAdminData = useCallback(async () => {
-    const [adminList, membersRes, leadsRes] = await Promise.all([
-      fetchAdminsApi(),
-      dbProxy.select<Member>('members'),
-      dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false })
+  const loadMemberLoginRequests = useCallback(async () => {
+    const requests = await fetchMemberLoginRequestsApi();
+    setMemberLoginRequests(requests);
+  }, []);
+
+  // Fetch Admin-only Data Collections. Admin biasa tidak memuat daftar
+  // admin/member/antrean; hanya SuperAdmin yang mengelola akses.
+  const loadAdminData = useCallback(async (roleOverride?: CurrentUser['role']) => {
+    const role = roleOverride || currentUser?.role;
+    const isSuperAdmin = role === 'super_admin';
+
+    const [adminList, membersRes, leadsRes, loginRequests] = await Promise.all([
+      isSuperAdmin ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
+      isSuperAdmin
+        ? dbProxy.select<Member>('members')
+        : Promise.resolve({ data: [] as Member[], error: null }),
+      dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
+      isSuperAdmin ? fetchMemberLoginRequestsApi() : Promise.resolve([] as MemberLoginRequest[])
     ]);
 
     if (membersRes.error?.status === 401 || leadsRes.error?.status === 401) {
@@ -129,13 +151,14 @@ export default function App() {
     }
 
     setAdmins(adminList);
+    setMemberLoginRequests(loginRequests);
     if (membersRes.data && Array.isArray(membersRes.data)) {
       setMembers(membersRes.data);
     }
     if (leadsRes.data && Array.isArray(leadsRes.data)) {
       setWaLeads(leadsRes.data);
     }
-  }, [clearSessionAndRequireLogin]);
+  }, [clearSessionAndRequireLogin, currentUser?.role]);
 
   // Initial Load: WhatsApp config dan pemulihan sesi.
   // Katalog sengaja tidak dimuat sebelum sesi sah terverifikasi.
@@ -161,22 +184,24 @@ export default function App() {
 
           if (token) {
             const verifyRes = await verifyAuthApi(token);
-            if (verifyRes.authenticated && verifyRes.role === 'admin') {
-              const serverUser = verifyRes.user || parsed?.user || {};
-              const email = serverUser.email || '';
-              const name = serverUser.name || serverUser.username || 'Admin';
+            if (
+              verifyRes.authenticated &&
+              (verifyRes.role === 'super_admin' || verifyRes.role === 'admin') &&
+              verifyRes.user
+            ) {
+              const serverUser = verifyRes.user;
               const adminUser: CurrentUser = {
-                role: 'admin',
-                email,
+                role: verifyRes.role,
+                email: serverUser.email || '',
                 username: serverUser.username || '',
-                name
+                name: serverUser.name || serverUser.username || 'Admin'
               };
               clearMemberSession();
               setCurrentUser(adminUser);
               localStorage.setItem('currentUser', JSON.stringify(adminUser));
               setCurrentView('catalog');
               await loadFreelancers();
-              loadAdminData();
+              loadAdminData(adminUser.role);
               return;
             }
 
@@ -185,7 +210,7 @@ export default function App() {
             if (savedUser) {
               try {
                 const parsedUser = JSON.parse(savedUser);
-                if (parsedUser?.role === 'admin') {
+                if (parsedUser?.role === 'admin' || parsedUser?.role === 'super_admin') {
                   localStorage.removeItem('currentUser');
                 }
               } catch (e) {}
@@ -206,6 +231,7 @@ export default function App() {
               const memberUser: CurrentUser = {
                 role: 'member',
                 username: verifyRes.user.username || parsedUser.username,
+                email: verifyRes.user.email || parsedUser.email || '',
                 name: verifyRes.user.name || verifyRes.user.username || parsedUser.name
               };
               setCurrentUser(memberUser);
@@ -237,16 +263,22 @@ export default function App() {
     restoreSession();
   }, [loadFreelancers, loadAdminData, clearSessionAndRequireLogin]);
 
-  // Handle Member Login
-  const handleMemberLogin = async (username: string): Promise<string | null> => {
+  // Handle Member Username + SuperAdmin Approval
+  const handleRequestMemberLogin = useCallback(async (username: string) => {
     setMemberLoginLoading(true);
-    const res = await loginMemberApi(username);
+    const res = await requestMemberLoginApi(username);
     setMemberLoginLoading(false);
+    return res;
+  }, []);
 
-    if (res.success && res.member && res.member.role === 'member' && res.token) {
+  const handlePollMemberLogin = useCallback(async (requestToken: string) => {
+    const res = await pollMemberLoginApi(requestToken);
+
+    if (res.status === 'approved' && res.member && res.token) {
       const userObj: CurrentUser = {
         role: 'member',
         username: res.member.username,
+        email: res.member.email || '',
         name: res.member.name || res.member.username
       };
       setCurrentUser(userObj);
@@ -254,27 +286,32 @@ export default function App() {
       setCurrentView('catalog');
       addToast(`Selamat datang, ${userObj.name}!`, 'success');
       await loadFreelancers();
-      return null;
-    } else {
-      const errorMessage = res.message || 'Username tidak terdaftar. Silakan hubungi Admin untuk pendaftaran.';
-      addToast(errorMessage, 'error');
-      return errorMessage;
     }
-  };
 
-  // Handle Super Admin Login
-  const handleAdminLogin = async (identifier: string, pass: string): Promise<boolean> => {
+    return {
+      success: res.success,
+      status: res.status,
+      message: res.message
+    };
+  }, [addToast, loadFreelancers]);
+
+  // Handle Admin / SuperAdmin Login
+  const handleAdminLogin = async (username: string, pass: string): Promise<boolean> => {
     setAdminLoginLoading(true);
-    const res = await loginAdminApi(identifier, pass);
+    const res = await loginAdminApi(username, pass);
     setAdminLoginLoading(false);
 
-    if (res.success && res.session && res.session.user.role === 'admin') {
+    if (
+      res.success &&
+      res.session &&
+      (res.session.user.role === 'super_admin' || res.session.user.role === 'admin')
+    ) {
       const user = res.session.user;
       const adminUser: CurrentUser = {
-        role: 'admin',
-        email: user.email,
-        username: user.username || '',
-        name: user.name || user.username || ''
+        role: user.role,
+        email: user.email || '',
+        username: user.username,
+        name: user.name || user.username
       };
       setCurrentUser(adminUser);
       localStorage.setItem('currentUser', JSON.stringify(adminUser));
@@ -282,14 +319,44 @@ export default function App() {
 
       setIsAdminModalOpen(false);
       setCurrentView('admin');
-      addToast('Autentikasi Super Admin berhasil. Selamat bekerja!', 'success');
+      addToast(
+        user.role === 'super_admin'
+          ? 'Autentikasi SuperAdmin berhasil. Selamat bekerja!'
+          : 'Autentikasi admin berhasil. Selamat bekerja!',
+        'success'
+      );
       await loadFreelancers();
-      loadAdminData();
+      loadAdminData(adminUser.role);
       return true;
-    } else {
-      addToast(res.message || 'Login admin gagal.', 'error');
-      return false;
     }
+
+    addToast(res.message || 'Username atau password tidak cocok.', 'error');
+    return false;
+  };
+
+  const handleChangeAdminCredentials = async (data: {
+    currentPassword: string;
+    newUsername?: string;
+    newPassword?: string;
+  }): Promise<boolean> => {
+    const res = await changeAdminCredentialsApi(data);
+    if (res.success && res.session) {
+      const user = res.session.user;
+      const adminUser: CurrentUser = {
+        role: user.role,
+        email: user.email || '',
+        username: user.username,
+        name: user.name || user.username
+      };
+      setCurrentUser(adminUser);
+      localStorage.setItem('currentUser', JSON.stringify(adminUser));
+      localStorage.setItem('supabase_admin_session', JSON.stringify(res.session));
+      addToast(res.message || 'Kredensial berhasil diubah. Sesi lain telah dicabut.', 'success');
+      loadAdminData(adminUser.role);
+      return true;
+    }
+    addToast(res.message || 'Gagal mengubah kredensial.', 'error');
+    return false;
   };
 
   // Handle Logout
@@ -370,16 +437,15 @@ export default function App() {
     return false;
   };
 
-  // Handle Create Super Admin
   const handleCreateAdmin = async (adminData: {
-    email: string;
+    email?: string;
     password: string;
     name: string;
     username: string;
   }): Promise<boolean> => {
     const res = await createAdminApi(adminData);
     if (res.success) {
-      addToast(`Akun Super Admin "${adminData.email}" berhasil dibuat di Supabase!`, 'success');
+      addToast(`Akun admin "${adminData.username}" berhasil dibuat.`, 'success');
       const updated = await fetchAdminsApi();
       setAdmins(updated);
       return true;
@@ -388,24 +454,63 @@ export default function App() {
     return false;
   };
 
-  // Handle Delete Super Admin
+  const handleSetAdminStatus = async (
+    id: number | string,
+    isActive: boolean
+  ): Promise<boolean> => {
+    const res = await setAdminStatusApi(id, isActive);
+    if (res.success) {
+      addToast(res.message || 'Status admin berhasil diubah.', 'success');
+      setAdmins(await fetchAdminsApi());
+      return true;
+    }
+    addToast(res.message || 'Gagal mengubah status admin.', 'error');
+    return false;
+  };
+
   const handleDeleteAdmin = async (id: number | string): Promise<boolean> => {
     const res = await deleteAdminApi(id);
     if (res.success) {
-      addToast('Akun admin berhasil dihapus.', 'success');
-      const updated = await fetchAdminsApi();
-      setAdmins(updated);
+      addToast(res.message || 'Akun admin berhasil dihapus.', 'success');
+      setAdmins(await fetchAdminsApi());
       return true;
     }
     addToast(res.message || 'Gagal menghapus akun admin.', 'error');
     return false;
   };
 
-  // Handle Create Member
-  const handleCreateMember = async (username: string, name: string): Promise<boolean> => {
-    const res = await dbProxy.insert('members', [{ username, name }]);
+  const handleDecideMemberLoginRequest = async (
+    id: string,
+    decision: 'approve' | 'reject'
+  ): Promise<boolean> => {
+    const res = await decideMemberLoginRequestApi(id, decision);
+    if (res.success) {
+      addToast(res.message || 'Permintaan masuk berhasil diputuskan.', 'success');
+      await loadMemberLoginRequests();
+      return true;
+    }
+    addToast(res.message || 'Gagal memutuskan permintaan masuk.', 'error');
+    await loadMemberLoginRequests();
+    return false;
+  };
+
+  const handleCreateMember = async (
+    username: string,
+    name: string,
+    email?: string
+  ): Promise<boolean> => {
+    const memberRecord: Record<string, unknown> = {
+      username: username.trim().toLowerCase(),
+      name: name.trim() || username.trim().toLowerCase(),
+      is_active: true
+    };
+    if (email?.trim()) {
+      memberRecord.email = email.trim().toLowerCase();
+    }
+
+    const res = await dbProxy.insert('members', [memberRecord]);
     if (res.data || !res.error) {
-      addToast(`Member "${username}" berhasil ditambahkan!`, 'success');
+      addToast(`Member "${memberRecord.username}" berhasil ditambahkan!`, 'success');
       const membersRes = await dbProxy.select<Member>('members');
       if (membersRes.data && Array.isArray(membersRes.data)) {
         setMembers(membersRes.data);
@@ -416,12 +521,43 @@ export default function App() {
     return false;
   };
 
-  // Handle Delete Member
+  const handleSetMemberStatus = async (
+    id: number | string,
+    isActive: boolean
+  ): Promise<boolean> => {
+    const res = await setMemberStatusApi(id, isActive);
+    if (res.success) {
+      addToast(res.message || 'Status member berhasil diubah.', 'success');
+      const membersRes = await dbProxy.select<Member>('members');
+      if (membersRes.data && Array.isArray(membersRes.data)) {
+        setMembers(membersRes.data);
+      }
+      await loadMemberLoginRequests();
+      return true;
+    }
+    addToast(res.message || 'Gagal mengubah status member.', 'error');
+    return false;
+  };
+
+  const handleRevokeMemberSessions = async (
+    id: number | string
+  ): Promise<boolean> => {
+    const res = await revokeMemberSessionsApi(id);
+    if (res.success) {
+      addToast(res.message || 'Semua sesi member telah dicabut.', 'success');
+      await loadMemberLoginRequests();
+      return true;
+    }
+    addToast(res.message || 'Gagal mencabut sesi member.', 'error');
+    return false;
+  };
+
   const handleDeleteMember = async (username: string): Promise<boolean> => {
     const res = await dbProxy.delete('members', { username });
     if (res.success || !res.error) {
       addToast(`Member "${username}" berhasil dihapus.`, 'success');
       setMembers((prev) => prev.filter((m) => m.username !== username));
+      await loadMemberLoginRequests();
       return true;
     }
     addToast(`Gagal menghapus member: ${res.error?.message}`, 'error');
@@ -452,7 +588,7 @@ export default function App() {
     }
 
     // Member tidak boleh membaca daftar lead; refresh hanya untuk admin.
-    if (currentUser?.role === 'admin') {
+    if (currentUser?.role === 'admin' || currentUser?.role === 'super_admin') {
       dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false })
         .then((r) => {
           if (r.error?.status === 401) {
@@ -531,7 +667,8 @@ export default function App() {
       <main className="flex-1">
         {currentView === 'login' && (
           <LoginView
-            onMemberLogin={handleMemberLogin}
+            onRequestMemberLogin={handleRequestMemberLogin}
+            onPollMemberLogin={handlePollMemberLogin}
             onOpenAdminModal={() => setIsAdminModalOpen(true)}
             loading={memberLoginLoading}
           />
@@ -567,24 +704,31 @@ export default function App() {
           />
         )}
 
-        {currentView === 'admin' && currentUser && currentUser.role === 'admin' && (
+        {currentView === 'admin' && currentUser && (currentUser.role === 'admin' || currentUser.role === 'super_admin') && (
           <AdminView
             currentUser={currentUser}
             freelancers={freelancers}
             members={members}
             admins={admins}
+            memberLoginRequests={memberLoginRequests}
             waLeads={waLeads}
             adminWa={adminWa}
             loading={false}
             onSaveFreelancer={handleSaveFreelancer}
             onDeleteFreelancer={handleDeleteFreelancer}
             onCreateAdmin={handleCreateAdmin}
+            onSetAdminStatus={handleSetAdminStatus}
             onDeleteAdmin={handleDeleteAdmin}
+            onChangeCredentials={handleChangeAdminCredentials}
+            onDecideMemberLoginRequest={handleDecideMemberLoginRequest}
+            onRefreshMemberLoginRequests={loadMemberLoginRequests}
             onCreateMember={handleCreateMember}
+            onSetMemberStatus={handleSetMemberStatus}
+            onRevokeMemberSessions={handleRevokeMemberSessions}
             onDeleteMember={handleDeleteMember}
             onDeleteLead={handleDeleteLead}
             onOpenEditWaModal={() => setIsEditWaModalOpen(true)}
-            onRefreshLeads={loadAdminData}
+            onRefreshLeads={() => loadAdminData()}
             onShowToast={addToast}
           />
         )}
