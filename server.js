@@ -17,16 +17,34 @@ const PORT = 3000;
 // Percayai proxy reversibel pertama (NGINX/Cloud Run/Vercel) untuk identifikasi IP yang aman
 app.set('trust proxy', 1);
 
-app.use(express.json({ limit: '25mb' }));
-app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.use(express.json({ limit: '8mb' }));
+app.use(express.urlencoded({ extended: false, limit: '256kb' }));
 
 // CORS Middleware untuk menangani request dari browser / iframe preview
+const ALLOWED_ORIGINS = new Set([
+  'https://prossindo.vercel.app',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  ...(process.env.ALLOWED_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean)
+]);
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  const sameOrigin = origin && req.headers.host && origin === `${req.protocol}://${req.headers.host}`;
+  if (origin && (ALLOWED_ORIGINS.has(origin) || sameOrigin)) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Access-Control-Allow-Credentials', 'true');
+    res.header('Vary', 'Origin');
+  }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  res.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+  res.header('X-Content-Type-Options', 'nosniff');
+  res.header('X-Frame-Options', 'DENY');
+  res.header('Referrer-Policy', 'no-referrer');
+  res.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.path.startsWith('/api/')) res.header('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
+    return origin && !(ALLOWED_ORIGINS.has(origin) || sameOrigin) ? res.sendStatus(403) : res.sendStatus(200);
   }
   next();
 });
@@ -139,6 +157,10 @@ const waLeadsLimiter = rateLimit({
     }
   }
 });
+
+const sensitiveLimiter = rateLimit({windowMs:60*1000,max:60,standardHeaders:true,legacyHeaders:false,validate:{xForwardedForHeader:false,forwardedHeader:false,trustProxy:false},message:{success:false,message:'Terlalu banyak permintaan. Tunggu sebentar.'}});
+const mutationLimiter = rateLimit({windowMs:60*1000,max:30,standardHeaders:true,legacyHeaders:false,validate:{xForwardedForHeader:false,forwardedHeader:false,trustProxy:false},message:{success:false,message:'Terlalu banyak perubahan. Tunggu sebentar.'}});
+const uploadLimiter = rateLimit({windowMs:60*1000,max:10,standardHeaders:true,legacyHeaders:false,validate:{xForwardedForHeader:false,forwardedHeader:false,trustProxy:false},message:{success:false,message:'Terlalu banyak unggahan. Tunggu sebentar.'}});
 
 // Middleware untuk menerapkan waLeadsLimiter khusus operasi tabel wa_leads
 const checkWaLeadsRateLimit = (req, res, next) => {
@@ -360,9 +382,9 @@ async function ensureFreelancerImagesBucket(sb) {
         if (!exists) {
           console.log('[STORAGE] Membuat bucket public "freelancer-images" di Supabase...');
           await sb.storage.createBucket('freelancer-images', {
-            public: true,
+            public: false,
             fileSizeLimit: 10485760, // 10MB
-            allowedMimeTypes: ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']
+            allowedMimeTypes: ['image/png', 'image/jpeg', 'image/webp']
           });
         }
       } catch (e) {
@@ -374,51 +396,54 @@ async function ensureFreelancerImagesBucket(sb) {
 }
 
 // Unggah data gambar (base64) ke Supabase Storage bucket 'freelancer-images' dan kembalikan URL publik
+function detectImageType(buffer) {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return {mime:'image/jpeg',ext:'jpg'};
+  if (buffer.length >= 8 && buffer.subarray(0,8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))) return {mime:'image/png',ext:'png'};
+  if (buffer.length >= 12 && buffer.subarray(0,4).toString() === 'RIFF' && buffer.subarray(8,12).toString() === 'WEBP') return {mime:'image/webp',ext:'webp'};
+  return null;
+}
+function storagePathFromImageValue(value) {
+  if (typeof value !== 'string') return null;
+  let path = '';
+  if (value.startsWith('storage://freelancer-images/')) path = value.slice('storage://freelancer-images/'.length);
+  else if (value.includes('/freelancer-images/')) path = value.split('/freelancer-images/')[1].split('?')[0];
+  else return null;
+  try { path = decodeURIComponent(path); } catch { return null; }
+  return /^freelancer-[a-f0-9]{32}\.(jpg|png|webp)$/.test(path) ? path : null;
+}
+async function signedImageUrl(sb, value) {
+  const path = storagePathFromImageValue(value);
+  if (!path || !sb) return value;
+  const {data,error} = await sb.storage.from('freelancer-images').createSignedUrl(path, 3600);
+  return error ? value : (data?.signedUrl || value);
+}
+async function signFreelancerImages(sb, rows) {
+  if (!Array.isArray(rows)) return rows;
+  return Promise.all(rows.map(async row => {
+    if (!row || row.images === undefined) return row;
+    let images = row.images;
+    if (typeof images === 'string') { try { images = JSON.parse(images); } catch { images = [images]; } }
+    if (!Array.isArray(images)) return row;
+    return {...row, images: await Promise.all(images.map(v => signedImageUrl(sb,v)))};
+  }));
+}
 async function uploadImageToSupabaseStorage(base64Data, sb, preferredName = '') {
   if (!base64Data || typeof base64Data !== 'string') return null;
-  // Jika sudah merupakan link URL eksternal (http/https), kembalikan langsung
-  if (base64Data.startsWith('http://') || base64Data.startsWith('https://')) {
-    return base64Data;
-  }
-
+  const existingPath = storagePathFromImageValue(base64Data);
+  if (existingPath) return `storage://freelancer-images/${existingPath}`;
+  if (base64Data.startsWith('https://')) return base64Data;
+  if (!base64Data.startsWith('data:image/')) throw new Error('Format gambar tidak didukung.');
   await ensureFreelancerImagesBucket(sb);
-
-  let mimeType = 'image/jpeg';
-  let base64String = base64Data;
-  const matches = base64Data.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-  if (matches && matches.length === 3) {
-    mimeType = matches[1];
-    base64String = matches[2];
-  }
-
-  const buffer = Buffer.from(base64String, 'base64');
-  let ext = mimeType.split('/')[1] || 'jpg';
-  if (ext === 'jpeg') ext = 'jpg';
-  if (preferredName && preferredName.includes('.')) {
-    const extMatch = preferredName.split('.').pop().toLowerCase();
-    if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(extMatch)) {
-      ext = extMatch === 'jpeg' ? 'jpg' : extMatch;
-    }
-  }
-
-  const uniqueFilename = `freelancer-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-
-  const { data, error } = await sb.storage
-    .from('freelancer-images')
-    .upload(uniqueFilename, buffer, {
-      contentType: mimeType,
-      upsert: true
-    });
-
-  if (error) {
-    console.error('[STORAGE] Gagal upload ke bucket freelancer-images:', error.message);
-    throw error;
-  }
-
-  const { data: pubData } = sb.storage.from('freelancer-images').getPublicUrl(uniqueFilename);
-  const publicUrl = pubData?.publicUrl;
-  console.log(`[STORAGE] Berhasil upload gambar ke Supabase Storage: ${publicUrl}`);
-  return publicUrl || null;
+  const matches = base64Data.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!matches) throw new Error('Format gambar tidak didukung.');
+  const buffer = Buffer.from(matches[2], 'base64');
+  if (!buffer.length || buffer.length > 5 * 1024 * 1024) throw new Error('Ukuran gambar maksimal 5 MB.');
+  const detected = detectImageType(buffer);
+  if (!detected || detected.mime !== `image/${matches[1]}`) throw new Error('Isi file bukan gambar JPEG, PNG, atau WebP yang valid.');
+  const uniqueFilename = `freelancer-${crypto.randomBytes(16).toString('hex')}.${detected.ext}`;
+  const {error} = await sb.storage.from('freelancer-images').upload(uniqueFilename, buffer, {contentType:detected.mime, upsert:false});
+  if (error) throw error;
+  return `storage://freelancer-images/${uniqueFilename}`;
 }
 
 // Helper untuk memastikan semua gambar freelancer disimpan sebagai URL Supabase Storage, bukan Base64
@@ -447,7 +472,9 @@ async function processFreelancerImagesForStorage(images, sb) {
         } catch (err) {
           console.warn('[STORAGE] Gagal konversi base64 ke Storage URL:', err.message);
         }
-      } else if (item.startsWith('http://') || item.startsWith('https://')) {
+      } else if (storagePathFromImageValue(item)) {
+        finalUrls.push(`storage://freelancer-images/${storagePathFromImageValue(item)}`);
+      } else if (item.startsWith('https://')) {
         finalUrls.push(item);
       }
     }
@@ -777,6 +804,9 @@ function extractAuthToken(req) {
     }
   }
 
+  const cookies = parseCookies(req);
+  if (cookies.prossindo_admin_session) return cookies.prossindo_admin_session;
+  if (cookies.prossindo_member_session) return cookies.prossindo_member_session;
   // 3. Dari Request Body
   if (req.body && typeof req.body === 'object') {
     if (req.body.token && typeof req.body.token === 'string' && req.body.token.trim()) {
@@ -791,6 +821,22 @@ function extractAuthToken(req) {
 }
 
 const extractAdminToken = extractAuthToken;
+function parseCookies(req) {
+  return Object.fromEntries(String(req.headers.cookie || '').split(';').map(v=>v.trim()).filter(Boolean).map(v=>{const i=v.indexOf('=');return [v.slice(0,i),decodeURIComponent(v.slice(i+1))];}));
+}
+function setSessionCookie(res, kind, token) {
+  const maxAge = kind === 'admin' ? 24*60*60 : 12*60*60;
+  res.append('Set-Cookie', `prossindo_${kind}_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${IS_PRODUCTION ? '; Secure' : ''}`);
+}
+function clearSessionCookies(res) {
+  for (const kind of ['admin','member']) res.append('Set-Cookie', `prossindo_${kind}_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${IS_PRODUCTION ? '; Secure' : ''}`);
+}
+async function auditLog(req, actor, action, targetType, targetId, result='success') {
+  try {
+    const sb=getSupabaseClient(); if(!sb) return;
+    await sb.from('security_audit_log').insert([{actor_id:String(actor?.id||''),actor_username:actor?.username||'',actor_role:actor?.role||'',action,target_type:targetType,target_id:String(targetId||''),result,ip_address:String(req.ip||''),user_agent:String(req.headers['user-agent']||'').slice(0,500)}]);
+  } catch {}
+}
 
 async function verifyAdminAuth(req) {
   const token = extractAuthToken(req);
@@ -861,6 +907,13 @@ async function requireAdminAuth(req, res, { superOnly = false } = {}) {
   return auth;
 }
 
+app.use((req,res,next)=>{
+  if (['POST','PUT','DELETE','PATCH'].includes(req.method) && req.path.startsWith('/api/') && req.headers.cookie && !req.headers.authorization) {
+    const origin=req.headers.origin;
+    if (origin && !(ALLOWED_ORIGINS.has(origin) || origin === `${req.protocol}://${req.headers.host}`)) return res.status(403).json({success:false,message:'Origin tidak diizinkan.'});
+  }
+  next();
+});
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
@@ -888,7 +941,7 @@ app.get('/api/config/wa', async (req, res) => {
 });
 
 // Menyimpan pembaruan konfigurasi WhatsApp langsung dan penuh ke tabel admin_config Supabase
-app.post('/api/config/wa', async (req, res) => {
+app.post('/api/config/wa', mutationLimiter, async (req, res) => {
   const adminAuth = await verifyAdminAuth(req);
   if (!adminAuth) {
     return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi admin aktif diperlukan.' });
@@ -918,7 +971,7 @@ app.post('/api/config/wa', async (req, res) => {
 });
 
 // Endpoint verifikasi sesi admin/member di sisi server.
-app.post('/api/auth/verify', async (req, res) => {
+app.post('/api/auth/verify', sensitiveLimiter, async (req, res) => {
   try {
     const token = extractAuthToken(req);
 
@@ -953,8 +1006,20 @@ app.post('/api/auth/verify', async (req, res) => {
   }
 });
 
+app.post('/api/auth/logout', sensitiveLimiter, async (req,res)=>{
+  const auth=await verifyAnyAuth(req); const sb=getSupabaseClient();
+  if (auth && sb) {
+    const table=auth.role==='member'?'members':'admins';
+    const {data}=await sb.from(table).select('id,session_version').eq('id',auth.user.id);
+    if (data?.[0]) await sb.from(table).update({session_version:Number(data[0].session_version||1)+1}).eq('id',auth.user.id).eq('session_version',Number(data[0].session_version||1));
+    await auditLog(req,{...auth.user,role:auth.role},'auth.logout',table,auth.user.id);
+  }
+  clearSessionCookies(res);
+  return res.json({success:true,message:'Sesi telah dicabut.'});
+});
+
 // Daftar admin hanya untuk SuperAdmin.
-app.get('/api/admin/list', async (req, res) => {
+app.get('/api/admin/list', sensitiveLimiter, async (req, res) => {
   const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
   if (!adminAuth) return;
 
@@ -993,7 +1058,7 @@ app.get('/api/admin/list', async (req, res) => {
 
 // Hanya SuperAdmin dapat menambah admin biasa. Email opsional dan tidak ada
 // sinkronisasi Supabase Auth; login admin memakai username + bcrypt.
-app.post('/api/admin/create-admin', async (req, res) => {
+app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
   try {
     const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
     if (!adminAuth) return;
@@ -1093,7 +1158,7 @@ app.post('/api/admin/create-admin', async (req, res) => {
 // Admin/SuperAdmin mengubah username dan/atau password sendiri. Password
 // lama wajib; session_version naik sehingga sesi lain dicabut dan sesi
 // saat ini diterbitkan ulang.
-app.post('/api/admin/me/credentials', async (req, res) => {
+app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
   try {
     const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
@@ -1195,18 +1260,14 @@ app.post('/api/admin/me/credentials', async (req, res) => {
       session_version: Number(updatedAdmin.session_version || nextSessionVersion)
     };
     const token = generateSessionToken(adminPayload);
-
+    setSessionCookie(res,'admin',token);
+    await auditLog(req,adminPayload,'admin.credentials.change','admin',adminPayload.id);
     return res.json({
       success: true,
       message: 'Kredensial berhasil diubah. Sesi lain telah dicabut.',
       admin: adminPayload,
       user: adminPayload,
-      token,
-      session: {
-        access_token: token,
-        token,
-        user: adminPayload
-      }
+      session: { user: adminPayload }
     });
   } catch (err) {
     console.error('[AUTH] Kesalahan mengubah kredensial admin:', err.message || err);
@@ -1215,7 +1276,7 @@ app.post('/api/admin/me/credentials', async (req, res) => {
 });
 
 // Hanya SuperAdmin dapat menonaktifkan/mengaktifkan admin.
-app.post('/api/admin/:id/status', async (req, res) => {
+app.post('/api/admin/:id/status', mutationLimiter, async (req, res) => {
   try {
     const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
     if (!adminAuth) return;
@@ -1263,6 +1324,7 @@ app.post('/api/admin/:id/status', async (req, res) => {
         locked_until: null
       })
       .eq('id', targetAdmin.id)
+      .eq('session_version', Number(targetAdmin.session_version || 1))
       .select('id, username, email, name, role, is_active');
 
     if (updateError || !Array.isArray(updatedRows) || updatedRows.length !== 1) {
@@ -1334,7 +1396,6 @@ async function handleAdminLogin(req, res) {
       !foundDbAdmin ||
       !isAdminRole(foundDbAdmin.role) ||
       foundDbAdmin.is_active !== true ||
-      lockedUntil > now ||
       !isMatch
     ) {
       if (foundDbAdmin && isAdminRole(foundDbAdmin.role) && foundDbAdmin.is_active === true && lockedUntil <= now) {
@@ -1371,19 +1432,14 @@ async function handleAdminLogin(req, res) {
       session_version: Number(foundDbAdmin.session_version || 1)
     };
     const token = generateSessionToken(adminPayload);
-
+    setSessionCookie(res,'admin',token);
     return res.json({
       success: true,
       valid: true,
       message: 'Login admin berhasil.',
       admin: adminPayload,
       user: adminPayload,
-      token,
-      session: {
-        access_token: token,
-        token,
-        user: adminPayload
-      }
+      session: { user: adminPayload }
     });
   } catch (err) {
     console.error('[AUTH] Kesalahan pada endpoint login admin:', err.message || err);
@@ -1532,14 +1588,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
     }
 
     if (pendingRequests.length >= 3) {
-      const oldestIds = pendingRequests
-        .slice(0, pendingRequests.length - 2)
-        .map(request => request.id);
-      await sb
-        .from('member_login_requests')
-        .update({ status: 'expired' })
-        .in('id', oldestIds)
-        .eq('status', 'pending');
+      return res.status(202).json({success:true,status:'pending',message:MEMBER_LOGIN_REQUEST_MESSAGE,request_token:proof.requestToken,matching_code:proof.matchingCode,expires_at:proof.expiresAt});
     }
 
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 160);
@@ -1608,7 +1657,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
 
     const { data: requests, error } = await sb
       .from('member_login_requests')
-      .select('id, member_id, username, status, expires_at, created_at')
+      .select('id, member_id, username, status, expires_at, created_at, device_id_hash')
       .eq('request_token_hash', hashSecretValue(requestToken))
       .limit(1);
 
@@ -1622,6 +1671,10 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
     }
 
     const request = requests[0];
+    const deviceId = typeof req.body?.device_id === 'string' ? req.body.device_id.trim() : '';
+    if (request && (deviceId.length < 16 || hashSecretValue(deviceId) !== request.device_id_hash)) {
+      return res.json({success:true,status:'pending',message:'Menunggu persetujuan SuperAdmin.'});
+    }
     if (!request) {
       // Token untuk username tidak ada/nonaktif sengaja tampak pending sampai
       // UI berhenti pada waktu kedaluwarsa yang diberikan saat permintaan.
@@ -1744,20 +1797,15 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
       session_version: Number(member.session_version || 1)
     });
 
+    setSessionCookie(res,'member',memberSession.token);
     return res.json({
       success: true,
       status: 'approved',
       message: 'Permintaan masuk disetujui.',
       member: memberPayload,
       user: memberPayload,
-      token: memberSession.token,
       expires_at: memberSession.expiresAt,
-      session: {
-        access_token: memberSession.token,
-        token: memberSession.token,
-        expires_at: memberSession.expiresAt,
-        user: memberPayload
-      }
+      session: { expires_at: memberSession.expiresAt, user: memberPayload }
     });
   } catch (err) {
     console.error('[MEMBER LOGIN] Kesalahan memeriksa status:', err.message || err);
@@ -1770,7 +1818,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
 });
 
 // Antrean dan keputusan persetujuan hanya SuperAdmin.
-app.get('/api/admin/member-login-requests', async (req, res) => {
+app.get('/api/admin/member-login-requests', sensitiveLimiter, async (req, res) => {
   const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
   if (!adminAuth) return;
 
@@ -1907,6 +1955,7 @@ async function decideMemberLoginRequest(req, res, decision) {
       return res.status(409).json({ success: false, message: 'Permintaan masuk sudah diputuskan atau kedaluwarsa.' });
     }
 
+    await auditLog(req,{...adminAuth.user,role:adminAuth.role},`member.login.${decision}`,'member_login_request',request.id);
     return res.json({
       success: true,
       status: decision,
@@ -1928,7 +1977,7 @@ app.post('/api/admin/member-login-requests/:id/reject', (req, res) =>
 );
 
 // Admin/SuperAdmin mencabut semua sesi member dan permintaan yang belum terpakai.
-app.post('/api/admin/members/:id/revoke-sessions', async (req, res) => {
+app.post('/api/admin/members/:id/revoke-sessions', mutationLimiter, async (req, res) => {
   try {
     const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
@@ -1974,7 +2023,7 @@ app.post('/api/admin/members/:id/revoke-sessions', async (req, res) => {
 });
 
 // Admin/SuperAdmin mengaktifkan/menonaktifkan member. Nonaktif mencabut sesi.
-app.post('/api/admin/members/:id/status', async (req, res) => {
+app.post('/api/admin/members/:id/status', mutationLimiter, async (req, res) => {
   try {
     const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
@@ -2031,7 +2080,7 @@ app.post('/api/admin/members/:id/status', async (req, res) => {
 
 // Hanya SuperAdmin dapat menghapus admin; diri sendiri dan SuperAdmin
 // terakhir dilindungi.
-app.delete('/api/admin/:id', async (req, res) => {
+app.delete('/api/admin/:id', mutationLimiter, async (req, res) => {
   try {
     const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
     if (!adminAuth) return;
@@ -2089,6 +2138,23 @@ app.delete('/api/admin/:id', async (req, res) => {
     console.error('[AUTH] Kesalahan menghapus admin:', err.message || err);
     return res.status(500).json({ success: false, message: 'Gagal menghapus admin.' });
   }
+});
+
+app.post('/api/upload/freelancer-image', uploadLimiter, async (req,res)=>{
+  const auth=await requireAdminAuth(req,res); if(!auth) return;
+  const images=Array.isArray(req.body?.images)?req.body.images:[];
+  if (!images.length || images.length>5) return res.status(400).json({success:false,message:'Unggah 1-5 foto.'});
+  const sb=getSupabaseClient(); if(!sb) return res.status(503).json({success:false,message:'Storage belum terkonfigurasi.'});
+  try {
+    const urls=[];
+    for (const item of images) {
+      const value=typeof item==='string'?item:item?.image;
+      const stored=await uploadImageToSupabaseStorage(value,sb,item?.name||'');
+      urls.push(await signedImageUrl(sb,stored));
+    }
+    await auditLog(req,{...auth.user,role:auth.role},'freelancer.image.upload','freelancer-images',urls.length);
+    return res.json({success:true,urls});
+  } catch(e) { return res.status(400).json({success:false,message:e.message||'Foto tidak valid.'}); }
 });
 
 // ==========================================
@@ -2286,8 +2352,8 @@ function validateDbMatch(cleanTable, match) {
   }
 
   const [field, rawValue] = entries[0];
-  if (!rule.filter.includes(field)) {
-    return { error: 'Kolom match tidak diizinkan untuk tabel ini.' };
+  if (field !== 'id') {
+    return { error: 'Update/hapus hanya boleh berdasarkan id unik.' };
   }
   if (typeof rawValue !== 'string' && typeof rawValue !== 'number') {
     return { error: 'Nilai match tidak valid.' };
@@ -2348,10 +2414,10 @@ function normalizeDbImages(value) {
     }
   }
 
-  if (!Array.isArray(images) || images.length > 20) {
+  if (!Array.isArray(images) || images.length > 5) {
     return { error: 'Daftar gambar tidak valid atau terlalu banyak.' };
   }
-  if (images.some(image => typeof image !== 'string' || image.length > 2500000)) {
+  if (images.some(image => typeof image !== 'string' || image.length > 3500000)) {
     return { error: 'Ada gambar yang tidak valid atau terlalu besar.' };
   }
 
@@ -2650,7 +2716,7 @@ async function handleDbSelect(req, res) {
     if (options.single) {
       const { data, error } = await query.single();
       if (error) {
-        return res.status(200).json({ data: null, error: { message: error.message, code: error.code } });
+        return res.status(200).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
       }
       return res.json({ data, error: null });
     }
@@ -2658,20 +2724,20 @@ async function handleDbSelect(req, res) {
     if (options.maybeSingle) {
       const { data, error } = await query.maybeSingle();
       if (error) {
-        return res.status(200).json({ data: null, error: { message: error.message, code: error.code } });
+        return res.status(200).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
       }
       return res.json({ data, error: null });
     }
 
     const { data, error } = await query;
     if (error) {
-      return res.status(200).json({ data: null, error: { message: error.message, code: error.code } });
+      return res.status(200).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
     }
 
-    return res.json({ data: data || [], error: null });
+    return res.json({ data: cleanTable === 'freelancers' ? await signFreelancerImages(sb,data||[]) : (data || []), error: null });
   } catch (err) {
     console.error('Error in DB Proxy Select:', err.message || err);
-    return res.status(500).json({ data: null, error: { message: err.message || 'Internal Server Error' } });
+    return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
   }
 }
 
@@ -2722,7 +2788,7 @@ async function handleDbInsert(req, res) {
         error: { message: 'Lead WhatsApp hanya boleh dikirim satu record per request.' }
       });
     }
-    if (rawRecords.length === 0 || rawRecords.length > 20) {
+    if (rawRecords.length === 0 || rawRecords.length > 5) {
       return res.status(400).json({
         data: null,
         error: { message: 'Jumlah record tidak valid atau terlalu banyak.' }
@@ -2799,13 +2865,13 @@ async function handleDbInsert(req, res) {
           error: { message: 'Username atau email member sudah digunakan. Data lama tidak diubah.' }
         });
       }
-      return res.status(400).json({ data: null, error: { message: error.message, code: error.code } });
+      return res.status(400).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
     }
 
     return res.json({ data, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Insert:', err.message || err);
-    return res.status(500).json({ data: null, error: { message: err.message || 'Internal Server Error' } });
+    return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
   }
 }
 
@@ -2944,7 +3010,7 @@ async function handleDbUpdate(req, res) {
               ) {
                 const parts = oldUrl.split('/freelancer-images/');
                 if (parts[1]) {
-                  const cleanFilename = decodeURIComponent(parts[1].split('?')[0]);
+                  const cleanFilename = storagePathFromImageValue(oldUrl);
                   if (cleanFilename) toRemove.push(cleanFilename);
                 }
               }
@@ -2964,22 +3030,22 @@ async function handleDbUpdate(req, res) {
     const { data, error } = await sb
       .from(cleanTable)
       .update(updateData)
-      .eq(matchResult.field, matchResult.value)
+      .eq('id', matchResult.value)
       .select(DB_TABLE_RULES[cleanTable].select.join(','));
 
-    if (error) {
-      return res.status(400).json({ data: null, error: { message: error.message, code: error.code } });
+    if (error || !Array.isArray(data) || data.length !== 1) {
+      return res.status(error ? 400 : 404).json({ data: null, error: { message: error ? 'Data tidak dapat diperbarui.' : 'Data tidak ditemukan.' } });
     }
-
+    await auditLog(req,{...auth.user,role:auth.role},`db.${cleanTable}.update`,cleanTable,matchResult.value);
     return res.json({ data, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Update:', err.message || err);
-    return res.status(500).json({ data: null, error: { message: err.message || 'Internal Server Error' } });
+    return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
   }
 }
 
-app.put('/api/db/data', handleDbUpdate);
-app.put('/api/db/:table', handleDbUpdate);
+app.put('/api/db/data', mutationLimiter, handleDbUpdate);
+app.put('/api/db/:table', mutationLimiter, handleDbUpdate);
 
 // 4. DELETE /api/db/data & DELETE /api/db/:table
 async function handleDbDelete(req, res) {
@@ -3066,24 +3132,25 @@ async function handleDbDelete(req, res) {
       }
     }
 
-    const { error } = await sb
+    const { data: deletedRows, error } = await sb
       .from(cleanTable)
       .delete()
-      .eq(matchResult.field, matchResult.value);
+      .eq('id', matchResult.value)
+      .select('id');
 
-    if (error) {
-      return res.status(400).json({ success: false, error: { message: error.message, code: error.code } });
+    if (error || !Array.isArray(deletedRows) || deletedRows.length !== 1) {
+      return res.status(error ? 400 : 404).json({ success: false, error: { message: error ? 'Data tidak dapat dihapus.' : 'Data tidak ditemukan.' } });
     }
-
+    await auditLog(req,{...auth.user,role:auth.role},`db.${cleanTable}.delete`,cleanTable,matchResult.value);
     return res.json({ success: true, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Delete:', err.message || err);
-    return res.status(500).json({ success: false, error: { message: err.message || 'Internal Server Error' } });
+    return res.status(500).json({ success: false, error: { message: 'Terjadi kesalahan server.' } });
   }
 }
 
-app.delete('/api/db/data', handleDbDelete);
-app.delete('/api/db/:table', handleDbDelete);
+app.delete('/api/db/data', mutationLimiter, handleDbDelete);
+app.delete('/api/db/:table', mutationLimiter, handleDbDelete);
 
 // ==========================================
 // VITE DEV & STATIC PRODUCTION SERVING

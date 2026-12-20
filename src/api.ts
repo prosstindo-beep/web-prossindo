@@ -138,13 +138,11 @@ export function getAuthToken(): string {
 }
 
 export function getAuthHeaders(): Record<string, string> {
-  const token = getAuthToken();
-  if (!token) return {};
-  return {
-    'Authorization': `Bearer ${token}`,
-    'X-Admin-Token': token,
-    'X-Access-Token': token
-  };
+  return {};
+}
+export async function logoutApi(): Promise<void> {
+  try { await fetch(`${API_BASE}/api/auth/logout`, {method:'POST', credentials:'include'}); } catch {}
+  clearAdminSession(); clearMemberSession();
 }
 
 // ==========================================
@@ -157,19 +155,16 @@ export async function verifyAuthApi(customToken?: string): Promise<{
   user?: any;
   message?: string;
 }> {
-  const token = customToken || getAuthToken();
-  if (!token) {
-    return { authenticated: false, message: 'Token otentikasi tidak ditemukan.' };
-  }
+  const token = customToken || '';
 
   try {
     const res = await fetch(`${API_BASE}/api/auth/verify`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
       },
-      body: JSON.stringify({ token })
+      body: JSON.stringify({})
     });
 
     const data = await res.json().catch(() => ({}));
@@ -233,6 +228,7 @@ export const dbProxy = {
 
       const res = await fetch(url, {
         method: 'GET',
+      credentials: 'include',
         headers: {
           'Accept': 'application/json',
           ...getAuthHeaders()
@@ -261,6 +257,7 @@ export const dbProxy = {
       const url = `${API_BASE}/api/db/${encodeURIComponent(table)}`;
       const res = await fetch(url, {
         method: 'POST',
+      credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -293,6 +290,7 @@ export const dbProxy = {
       const url = `${API_BASE}/api/db/${encodeURIComponent(table)}`;
       const res = await fetch(url, {
         method: 'PUT',
+      credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -335,6 +333,7 @@ export const dbProxy = {
 
       const res = await fetch(url, {
         method: 'DELETE',
+      credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -366,6 +365,7 @@ export async function getWaConfig(): Promise<string> {
   try {
     const res = await fetch(`${API_BASE}/api/config/wa`, {
       method: 'GET',
+        credentials: 'include',
       headers: {
         'Accept': 'application/json',
         ...getAuthHeaders()
@@ -387,6 +387,7 @@ export async function testWaConnectionApi(): Promise<{ success: boolean; wa_numb
   try {
     const res = await fetch(`${API_BASE}/api/config/wa`, {
       method: 'GET',
+        credentials: 'include',
       headers: {
         'Accept': 'application/json',
         ...getAuthHeaders()
@@ -409,6 +410,7 @@ export async function saveWaConfig(waNumber: string): Promise<boolean> {
   try {
     const res = await fetch(`${API_BASE}/api/config/wa`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -435,6 +437,7 @@ export async function uploadFreelancerImagesToStorage(
   try {
     const res = await fetch(`${API_BASE}/api/upload/freelancer-image`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -473,7 +476,7 @@ export async function uploadFreelancerImagesToStorage(
 
 function storeAdminSessionFromResponse(data: any): AdminSession | null {
   const userPayload = data?.admin || data?.user || {};
-  const token = data?.session?.access_token || data?.session?.token || data?.token;
+  const token = 'cookie';
   const role = userPayload.role as AdminRole;
 
   if (
@@ -499,9 +502,7 @@ function storeAdminSessionFromResponse(data: any): AdminSession | null {
     }
   };
 
-  clearMemberSession();
-  localStorage.setItem('supabase_admin_session', JSON.stringify(session));
-  localStorage.setItem('admin_token', token);
+  clearMemberSession(); clearAdminSession();
   return session;
 }
 
@@ -516,6 +517,7 @@ export async function loginAdminApi(
   try {
     const res = await fetch(`${API_BASE}/api/admin/login`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json'
@@ -554,6 +556,7 @@ export async function changeAdminCredentialsApi(data: {
   try {
     const res = await fetch(`${API_BASE}/api/admin/me/credentials`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -584,6 +587,7 @@ export async function fetchAdminsApi(): Promise<AdminAccount[]> {
   try {
     const res = await fetch(`${API_BASE}/api/admin/list`, {
       method: 'GET',
+        credentials: 'include',
       headers: {
         'Accept': 'application/json',
         ...getAuthHeaders()
@@ -613,6 +617,7 @@ export async function createAdminApi(data: {
   try {
     const res = await fetch(`${API_BASE}/api/admin/create-admin`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -644,6 +649,7 @@ export async function setAdminStatusApi(
   try {
     const res = await fetch(`${API_BASE}/api/admin/${encodeURIComponent(id)}/status`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -669,6 +675,7 @@ export async function deleteAdminApi(id: string | number): Promise<{
   try {
     const res = await fetch(`${API_BASE}/api/admin/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+        credentials: 'include',
       headers: {
         'Accept': 'application/json',
         ...getAuthHeaders()
@@ -740,6 +747,7 @@ export async function requestMemberLoginApi(username: string): Promise<{
   try {
     const res = await fetch(`${API_BASE}/api/member/login-request`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json'
@@ -777,7 +785,7 @@ export async function requestMemberLoginApi(username: string): Promise<{
 
 function storeMemberSessionFromResponse(data: any): MemberLoginPollResult | null {
   const memberPayload = data?.member || data?.user || {};
-  const token = data?.session?.access_token || data?.session?.token || data?.token;
+  const token = 'cookie';
   const expiresAt = data?.session?.expires_at || data?.expires_at;
 
   if (
@@ -807,8 +815,7 @@ function storeMemberSessionFromResponse(data: any): MemberLoginPollResult | null
     user: member
   };
 
-  clearAdminSession();
-  localStorage.setItem('prossindo_member_session', JSON.stringify(session));
+  clearAdminSession(); clearMemberSession();
 
   return {
     success: true,
@@ -825,11 +832,12 @@ export async function pollMemberLoginApi(requestToken: string): Promise<MemberLo
   try {
     const res = await fetch(`${API_BASE}/api/member/login-request/status`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json'
       },
-      body: JSON.stringify({ request_token: requestToken })
+      body: JSON.stringify({ request_token: requestToken, device_id: getOrCreateDeviceId() })
     });
     const data = await res.json().catch(() => ({}));
     const stored = res.ok ? storeMemberSessionFromResponse(data) : null;
@@ -857,6 +865,7 @@ export async function fetchMemberLoginRequestsApi(): Promise<MemberLoginRequest[
   try {
     const res = await fetch(`${API_BASE}/api/admin/member-login-requests`, {
       method: 'GET',
+        credentials: 'include',
       headers: {
         'Accept': 'application/json',
         ...getAuthHeaders()
@@ -879,6 +888,7 @@ export async function decideMemberLoginRequestApi(
       `${API_BASE}/api/admin/member-login-requests/${encodeURIComponent(id)}/${decision}`,
       {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Accept': 'application/json',
           ...getAuthHeaders()
@@ -902,6 +912,7 @@ export async function revokeMemberSessionsApi(
   try {
     const res = await fetch(`${API_BASE}/api/admin/members/${encodeURIComponent(id)}/revoke-sessions`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Accept': 'application/json',
         ...getAuthHeaders()
@@ -925,6 +936,7 @@ export async function setMemberStatusApi(
   try {
     const res = await fetch(`${API_BASE}/api/admin/members/${encodeURIComponent(id)}/status`, {
       method: 'POST',
+        credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',

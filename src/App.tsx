@@ -25,6 +25,7 @@ import {
   setAdminStatusApi,
   deleteAdminApi, 
   uploadFreelancerImagesToStorage,
+  logoutApi,
   verifyAuthApi,
   clearAdminSession,
   clearMemberSession,
@@ -313,7 +314,7 @@ export default function App() {
       };
       setCurrentUser(adminUser);
       localStorage.setItem('currentUser', JSON.stringify(adminUser));
-      localStorage.setItem('supabase_admin_session', JSON.stringify(res.session));
+      localStorage.removeItem('supabase_admin_session');
 
       setIsAdminModalOpen(false);
       setCurrentView('admin');
@@ -348,7 +349,7 @@ export default function App() {
       };
       setCurrentUser(adminUser);
       localStorage.setItem('currentUser', JSON.stringify(adminUser));
-      localStorage.setItem('supabase_admin_session', JSON.stringify(res.session));
+      localStorage.removeItem('supabase_admin_session');
       addToast(res.message || 'Kredensial berhasil diubah. Sesi lain telah dicabut.', 'success');
       loadAdminData(adminUser.role);
       return true;
@@ -358,7 +359,8 @@ export default function App() {
   };
 
   // Handle Logout
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await logoutApi();
     clearSessionAndRequireLogin();
     addToast('Anda telah berhasil keluar.', 'info');
   };
