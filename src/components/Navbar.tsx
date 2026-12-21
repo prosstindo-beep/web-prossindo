@@ -18,6 +18,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   if (currentView === 'login' || currentView === 'loading') return null;
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
+  const mustChangePassword = currentUser?.must_change_password === true;
   const roleLabel = currentUser?.role === 'super_admin'
     ? 'SuperAdmin'
     : currentUser?.role === 'admin'
@@ -30,9 +31,10 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="mx-auto flex min-h-16 max-w-7xl items-center gap-2 px-3 py-2 sm:gap-4 sm:px-6 lg:px-8">
         <button
           type="button"
-          onClick={() => onChangeView('catalog')}
-          className="min-h-11 shrink-0 rounded-lg px-1 text-left"
-          aria-label="PROSS INDO, buka katalog"
+          onClick={() => { if (!mustChangePassword) onChangeView('catalog'); }}
+          disabled={mustChangePassword}
+          className="min-h-11 shrink-0 rounded-lg px-1 text-left disabled:cursor-default"
+          aria-label={mustChangePassword ? 'PROSS INDO' : 'PROSS INDO, buka katalog'}
         >
           <span className="block text-base font-bold tracking-tight text-slate-900 sm:text-lg">
             PROSS INDO
@@ -54,7 +56,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           )}
 
-          {isAdmin && currentView !== 'admin' && (
+          {isAdmin && !mustChangePassword && currentView !== 'admin' && (
             <button
               type="button"
               onClick={() => onChangeView('admin')}
@@ -67,7 +69,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {isAdmin && currentView === 'admin' && (
+          {isAdmin && !mustChangePassword && currentView === 'admin' && (
             <button
               type="button"
               onClick={() => onChangeView('catalog')}

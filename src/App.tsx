@@ -684,6 +684,10 @@ export default function App() {
         currentUser={currentUser}
         currentView={currentView}
         onChangeView={(view) => {
+          if (currentUser?.must_change_password) {
+            setCurrentView('password-change');
+            return;
+          }
           if (view === 'catalog') setSelectedTalent(null);
           setCurrentView(view);
         }}

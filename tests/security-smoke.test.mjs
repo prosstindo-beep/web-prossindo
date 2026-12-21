@@ -295,3 +295,13 @@ test('D-016 admin baru wajib ganti password sebelum dashboard', async () => {
   assert.match(app, /password-change/);
   assert.match(app, /Ganti password sementara/);
 });
+
+
+test('D-016 header tidak membuka dashboard sebelum ganti password', async () => {
+  const navbar = await readFile(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
+  assert.match(navbar, /mustChangePassword/);
+  assert.match(navbar, /!mustChangePassword && currentView !== 'admin'/);
+  assert.match(navbar, /!mustChangePassword && currentView === 'admin'/);
+  const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /currentUser\?\.must_change_password[\s\S]*setCurrentView\('password-change'\)/);
+});
