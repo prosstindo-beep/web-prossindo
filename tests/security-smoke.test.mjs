@@ -11,7 +11,7 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ADMIN_SESSION_SECRET;
 
-const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, validatePushSubscription, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, validatePushSubscription, deriveVapidKeys, getPushConfig, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
 let server;
 let baseUrl;
 
@@ -265,16 +265,16 @@ test('D-012 admin arsip, SuperAdmin hapus permanen', async () => {
 
 
 test('D-013 email member tersamar untuk admin biasa', () => {
-  assert.equal(maskMemberEmail('prosstindo@gmail.com'), 'p***@gmail.com');
+  assert.equal(maskMemberEmail('member@example.com'), 'm***@example.com');
   assert.equal(maskMemberEmail('a@example.com'), 'a***@example.com');
   assert.equal(maskMemberEmail(''), '');
   assert.deepEqual(
-    maskMemberRowsForRole([{ username: 'member-uji', email: 'prosstindo@gmail.com' }], 'admin'),
-    [{ username: 'member-uji', email: 'p***@gmail.com' }]
+    maskMemberRowsForRole([{ username: 'member-uji', email: 'member@example.com' }], 'admin'),
+    [{ username: 'member-uji', email: 'm***@example.com' }]
   );
   assert.deepEqual(
-    maskMemberRowsForRole([{ username: 'member-uji', email: 'prosstindo@gmail.com' }], 'super_admin'),
-    [{ username: 'member-uji', email: 'prosstindo@gmail.com' }]
+    maskMemberRowsForRole([{ username: 'member-uji', email: 'member@example.com' }], 'super_admin'),
+    [{ username: 'member-uji', email: 'member@example.com' }]
   );
 });
 
@@ -332,4 +332,33 @@ test('D-017 PWA aman dan Web Push admin', async () => {
   const controls = await readFile(new URL('../src/components/PwaPushControls.tsx', import.meta.url), 'utf8');
   assert.match(controls, /Instal aplikasi/);
   assert.match(controls, /Aktifkan notifikasi/);
+});
+
+
+test('repo cleanup tidak menyisakan mock atau fallback lama', async () => {
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(server, /mockStore|appWaNumber|6285111029242|VITE_SUPABASE|SUPABASE_ANON_KEY/);
+  assert.match(server, /Database belum terkonfigurasi/);
+  const envExample = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
+  assert.doesNotMatch(envExample, /GEMINI|SUPABASE_ANON_KEY|SUPABASE_KEY=/);
+  assert.match(envExample, /VAPID_PRIVATE_KEY=/);
+});
+
+
+test('VAPID turunan deterministik dan gagal tertutup', () => {
+  const secret = 's'.repeat(48);
+  const first = deriveVapidKeys(secret);
+  const second = deriveVapidKeys(secret);
+  assert.deepEqual(first, second);
+  assert.equal(Buffer.from(first.publicKey, 'base64url').length, 65);
+  assert.equal(Buffer.from(first.privateKey, 'base64url').length, 32);
+  assert.equal(deriveVapidKeys('lemah'), null);
+  assert.deepEqual(getPushConfig({}, 'lemah'), {
+    publicKey: '',
+    privateKey: '',
+    subject: 'mailto:admin@prossindo.vercel.app'
+  });
+  assert.equal(getPushConfig({}, secret).publicKey, first.publicKey);
+  assert.equal(getPushConfig({ VAPID_PUBLIC_KEY: 'public', VAPID_PRIVATE_KEY: 'private' }, secret).publicKey, 'public');
+  assert.equal(getPushConfig({ VAPID_PUBLIC_KEY: 'public' }, secret).publicKey, '');
 });

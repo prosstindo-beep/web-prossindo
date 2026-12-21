@@ -174,47 +174,18 @@ const checkWaLeadsRateLimit = (req, res, next) => {
 };
 
 function getSupabaseConfig() {
-  let url = process.env.SUPABASE_URL || '';
-  let key = process.env.SUPABASE_KEY || process.env.SUPABASE_ANON_KEY || '';
-  let serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-
-  // Deteksi dan perbaiki otomatis jika SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY tertukar di environment
-  if (url && !url.startsWith('http')) {
-    if (serviceKey && serviceKey.startsWith('http')) {
-      const temp = url;
-      url = serviceKey;
-      serviceKey = temp;
-    } else if (key && key.startsWith('http')) {
-      const temp = url;
-      url = key;
-      key = temp;
-    }
-  }
-
-  // Jika SUPABASE_URL kosong atau masih placeholder 'your-project', gunakan fallback dari VITE_SUPABASE_URL atau VITE_API_BASE_URL jika berisi domain Supabase
-  if (!url || url.includes('your-project') || !url.startsWith('http')) {
-    if (process.env.VITE_SUPABASE_URL && !process.env.VITE_SUPABASE_URL.includes('your-project')) {
-      url = process.env.VITE_SUPABASE_URL;
-    } else if (process.env.VITE_API_BASE_URL && process.env.VITE_API_BASE_URL.includes('supabase.co')) {
-      url = process.env.VITE_API_BASE_URL;
-    }
-  }
-
-  if (!key || key.includes('your-anon-key')) {
-    if (process.env.VITE_SUPABASE_ANON_KEY) {
-      key = process.env.VITE_SUPABASE_ANON_KEY;
-    }
-  }
-
-  return { supabaseUrl: url, supabaseKey: key, serviceRoleKey: serviceKey };
+  return {
+    supabaseUrl: process.env.SUPABASE_URL || '',
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+  };
 }
 
 let supabaseClientInstance = null;
 
 function getSupabaseClient() {
   if (!supabaseClientInstance) {
-    const { supabaseUrl, supabaseKey, serviceRoleKey } = getSupabaseConfig();
-    const key = serviceRoleKey || supabaseKey;
+    const { supabaseUrl, serviceRoleKey } = getSupabaseConfig();
+    const key = serviceRoleKey;
     if (supabaseUrl && key && (supabaseUrl.startsWith('http://') || supabaseUrl.startsWith('https://'))) {
       try {
         supabaseClientInstance = createClient(supabaseUrl, key, {
@@ -231,141 +202,25 @@ function getSupabaseClient() {
   return supabaseClientInstance;
 }
 
-// ==========================================
-// IN-MEMORY FALLBACK STORE (AI Studio / Preview)
-// ==========================================
-const mockStore = {
-  admin_config: [
-    { id: 1, wa_number: '6285111029242', updated_at: new Date().toISOString() }
-  ],
-  admins: [],
-  members: [],
-  freelancers: [
-    {
-      id: 1,
-      name: 'Rian Pratama',
-      location: 'Jakarta Selatan',
-      status: 'Available',
-      service: 'Fullstack Web Developer',
-      description: 'Spesialis aplikasi web modern dengan React, TypeScript, Node.js, Express, dan PostgreSQL. Berpengalaman 5+ tahun mengerjakan sistem web scalable.',
-      images: [
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
-        'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&auto=format&fit=crop&q=80'
-      ],
-      created_at: new Date().toISOString()
-    },
-    {
-      id: 2,
-      name: 'Siti Rahmawati',
-      location: 'Bandung',
-      status: 'Available',
-      service: 'UI/UX & Product Designer',
-      description: 'Desain produk antarmuka responsif, user research, wireframing, dan design system Figma berkualitas tinggi.',
-      images: [
-        'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=600&auto=format&fit=crop&q=80',
-        'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=600&auto=format&fit=crop&q=80'
-      ],
-      created_at: new Date().toISOString()
-    },
-    {
-      id: 3,
-      name: 'Dimas Anggara',
-      location: 'Surabaya',
-      status: 'Available',
-      service: 'Video Editor & Motion Designer',
-      description: 'Kreator konten visual, motion graphics, color grading, dan reels/TikTok dengan Premiere Pro & After Effects.',
-      images: [
-        'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=600&auto=format&fit=crop&q=80'
-      ],
-      created_at: new Date().toISOString()
-    },
-    {
-      id: 4,
-      name: 'Anisa Putri',
-      location: 'Yogyakarta',
-      status: 'Available',
-      service: 'Copywriter & Content Strategist',
-      description: 'Penulisan naskah persuasif, storytelling brand, optimasi SEO artikel, dan strategi konten media sosial terarah.',
-      images: [
-        'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=600&auto=format&fit=crop&q=80'
-      ],
-      created_at: new Date().toISOString()
-    }
-  ],
-  wa_leads: []
-};
-
-// ==========================================
-// DEFAULT APP CONFIG
-// ==========================================
-
-let appWaNumber = '6285111029242';
-
-// Operasi konfigurasi WhatsApp ke Supabase
 async function getAppConfigFromDb() {
   const sb = getSupabaseClient();
-  if (sb) {
-    try {
-      const { data, error } = await sb
-        .from('admin_config')
-        .select('*')
-        .eq('id', 1)
-        .maybeSingle();
-
-      if (!error && data && data.wa_number) {
-        return { wa_number: String(data.wa_number).trim() };
-      }
-    } catch (err) {
-      console.warn('[CONFIG] Peringatan saat membaca admin_config dari Supabase:', err.message || err);
-    }
-  }
-  return { wa_number: mockStore.admin_config[0]?.wa_number || appWaNumber };
+  if (!sb) throw new Error('Database belum terkonfigurasi.');
+  const { data, error } = await sb.from('admin_config').select('wa_number').eq('id', 1).maybeSingle();
+  if (error || !data?.wa_number) throw new Error('Nomor WhatsApp belum terkonfigurasi.');
+  return { wa_number: String(data.wa_number).trim() };
 }
 
 async function saveAppConfigToDb(waNumber) {
-  appWaNumber = waNumber;
-  if (mockStore.admin_config[0]) {
-    mockStore.admin_config[0].wa_number = waNumber;
-    mockStore.admin_config[0].updated_at = new Date().toISOString();
-  }
   const sb = getSupabaseClient();
-  if (!sb) {
-    return { wa_number: waNumber };
-  }
-
-  try {
-    const { data: existing, error: findErr } = await sb
-      .from('admin_config')
-      .select('id')
-      .eq('id', 1)
-      .maybeSingle();
-
-    if (findErr) {
-      console.warn('[CONFIG] Query check admin_config:', findErr.message);
-    }
-
-    if (existing) {
-      const { data, error } = await sb
-        .from('admin_config')
-        .update({ wa_number: waNumber, updated_at: new Date().toISOString() })
-        .eq('id', 1)
-        .select();
-
-      if (error) throw error;
-      return data?.[0] || { wa_number: waNumber };
-    } else {
-      const { data, error } = await sb
-        .from('admin_config')
-        .insert([{ id: 1, wa_number: waNumber, updated_at: new Date().toISOString() }])
-        .select();
-
-      if (error) throw error;
-      return data?.[0] || { wa_number: waNumber };
-    }
-  } catch (err) {
-    console.warn('[CONFIG] Supabase save failed, fallback to in-memory:', err.message);
-    return { wa_number: waNumber };
-  }
+  if (!sb) throw new Error('Database belum terkonfigurasi.');
+  const { data: existing, error: findErr } = await sb.from('admin_config').select('id').eq('id', 1).maybeSingle();
+  if (findErr) throw findErr;
+  const query = existing
+    ? sb.from('admin_config').update({ wa_number: waNumber, updated_at: new Date().toISOString() }).eq('id', 1)
+    : sb.from('admin_config').insert([{ id: 1, wa_number: waNumber, updated_at: new Date().toISOString() }]);
+  const { data, error } = await query.select('wa_number');
+  if (error) throw error;
+  return data?.[0] || { wa_number: waNumber };
 }
 
 // ==========================================
@@ -487,9 +342,9 @@ async function processFreelancerImagesForStorage(images, sb) {
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
 const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET || '';
 
-function hasStrongAdminSessionSecret() {
-  const secret = ADMIN_SESSION_SECRET.trim();
-  return secret.length >= 32 && !/(placeholder|your[-_]|example|change[-_ ]?me)/i.test(secret);
+function hasStrongAdminSessionSecret(secret = ADMIN_SESSION_SECRET) {
+  const clean = String(secret || '').trim();
+  return clean.length >= 32 && !/(placeholder|your[-_]|example|change[-_ ]?me)/i.test(clean);
 }
 
 const SESSION_TOKEN_CONFIG = {
@@ -891,14 +746,46 @@ app.use((req,res,next)=>{
   next();
 });
 
-// D-017 Web Push: VAPID hanya dari environment, payload minim, dan
-// kegagalan push tidak pernah menggagalkan login member atau lead.
-export function getPushConfig() {
-  return {
-    publicKey: process.env.VAPID_PUBLIC_KEY || '',
-    privateKey: process.env.VAPID_PRIVATE_KEY || '',
-    subject: process.env.VAPID_SUBJECT || 'mailto:admin@prossindo.vercel.app'
+// D-017 Web Push: env VAPID eksplisit didukung. Bila tidak ada, pasangan
+// P-256 diturunkan deterministik dari ADMIN_SESSION_SECRET kuat melalui
+// HKDF agar pemilik tidak perlu membuat/memasukkan env manual. Private key
+// hanya berada di memori server dan tidak pernah dikirim/dicatat.
+const P256_ORDER = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+let derivedVapidKeys = null;
+
+export function deriveVapidKeys(secret = ADMIN_SESSION_SECRET) {
+  if (!hasStrongAdminSessionSecret(secret)) return null;
+  if (secret === ADMIN_SESSION_SECRET && derivedVapidKeys) return derivedVapidKeys;
+  const material = Buffer.from(crypto.hkdfSync(
+    'sha256',
+    Buffer.from(String(secret).trim(), 'utf8'),
+    Buffer.from('prossindo-vapid-salt-v1', 'utf8'),
+    Buffer.from('prossindo-web-push-vapid-p256-v1', 'utf8'),
+    48
+  ));
+  const scalar = (BigInt(`0x${material.toString('hex')}`) % (P256_ORDER - 1n)) + 1n;
+  const privateBytes = Buffer.from(scalar.toString(16).padStart(64, '0'), 'hex');
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.setPrivateKey(privateBytes);
+  const keys = {
+    publicKey: ecdh.getPublicKey(null, 'uncompressed').toString('base64url'),
+    privateKey: privateBytes.toString('base64url')
   };
+  if (secret === ADMIN_SESSION_SECRET) derivedVapidKeys = keys;
+  return keys;
+}
+
+export function getPushConfig(env = process.env, secret = ADMIN_SESSION_SECRET) {
+  const explicitPublicKey = env.VAPID_PUBLIC_KEY || '';
+  const explicitPrivateKey = env.VAPID_PRIVATE_KEY || '';
+  const subject = env.VAPID_SUBJECT || 'mailto:admin@prossindo.vercel.app';
+  if (explicitPublicKey || explicitPrivateKey) {
+    // Jangan mencampur pasangan eksplisit setengah dengan turunan.
+    if (!explicitPublicKey || !explicitPrivateKey) return { publicKey: '', privateKey: '', subject };
+    return { publicKey: explicitPublicKey, privateKey: explicitPrivateKey, subject };
+  }
+  const derived = deriveVapidKeys(secret);
+  return derived ? { ...derived, subject } : { publicKey: '', privateKey: '', subject };
 }
 
 export function validatePushSubscription(subscription) {
@@ -2891,38 +2778,7 @@ async function handleDbSelect(req, res) {
     const options = parsedOptions.options;
 
     const sb = getSupabaseClient();
-    if (!sb) {
-      let list = [...(mockStore[cleanTable] || [])];
-
-      if (options.filterField) {
-        const filterValue = options.filterValue.toLowerCase();
-        list = list.filter(item => {
-          const value = String(item[options.filterField] ?? '').toLowerCase();
-          return options.ilike ? value.includes(filterValue) : value === filterValue;
-        });
-      }
-
-      if (options.order) {
-        list.sort((a, b) => {
-          const aValue = a[options.order];
-          const bValue = b[options.order];
-          if (aValue === bValue) return 0;
-          if (aValue === undefined || aValue === null) return 1;
-          if (bValue === undefined || bValue === null) return -1;
-          const comparison = aValue < bValue ? -1 : 1;
-          return options.ascending ? comparison : -comparison;
-        });
-      }
-
-      list = list
-        .slice(0, options.limit)
-        .map(record => projectDbRecord(record, options.selectFields));
-
-      if (options.single || options.maybeSingle) {
-        return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(list[0] || null, auth.role) : list[0] || null, error: null });
-      }
-      return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(list, auth.role) : list, error: null });
-    }
+    if (!sb) return res.status(503).json({ data: null, error: { message: 'Database belum terkonfigurasi.' } });
 
     const buildQuery = (fields) => {
       let query = sb.from(cleanTable).select(fields.join(','));
@@ -3035,19 +2891,7 @@ async function handleDbInsert(req, res) {
     }
 
     const sb = getSupabaseClient();
-    if (!sb) {
-      records = records.map(record => ({
-        id: Date.now() + Math.floor(Math.random() * 1000),
-        ...record,
-        created_at: new Date().toISOString()
-      }));
-      if (!mockStore[cleanTable]) mockStore[cleanTable] = [];
-      records.forEach(record => mockStore[cleanTable].push(record));
-      return res.json({
-        data: cleanTable === 'members' ? maskMemberRowsForRole(records.map(record => projectDbRecord(record, DB_TABLE_RULES[cleanTable].select)), auth.role) : records.map(record => projectDbRecord(record, DB_TABLE_RULES[cleanTable].select)),
-        error: null
-      });
-    }
+    if (!sb) return res.status(503).json({ data: null, error: { message: 'Database belum terkonfigurasi.' } });
 
     if (cleanTable === 'members') {
       const { data: existingMembers, error: existingError } = await sb
@@ -3205,29 +3049,7 @@ async function handleDbUpdate(req, res) {
     }
 
     const sb = getSupabaseClient();
-    if (!sb) {
-      if (cleanTable === 'admin_config') {
-        if (updateData.wa_number) {
-          appWaNumber = updateData.wa_number;
-          if (mockStore.admin_config[0]) {
-            mockStore.admin_config[0].wa_number = appWaNumber;
-            mockStore.admin_config[0].updated_at = new Date().toISOString();
-          }
-        }
-        return res.json({ data: [{ id: 1, wa_number: appWaNumber }], error: null });
-      }
-
-      const targetList = mockStore[cleanTable] || [];
-      const updatedList = [];
-      for (let i = 0; i < targetList.length; i++) {
-        const item = targetList[i];
-        if (String(item[matchResult.field]) === String(matchResult.value)) {
-          targetList[i] = { ...item, ...updateData, updated_at: new Date().toISOString() };
-          updatedList.push(projectDbRecord(targetList[i], DB_TABLE_RULES[cleanTable].select));
-        }
-      }
-      return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(updatedList, auth.role) : updatedList, error: null });
-    }
+    if (!sb) return res.status(503).json({ data: null, error: { message: 'Database belum terkonfigurasi.' } });
 
     if (cleanTable === 'members') {
       const { data: currentMembers, error: currentError } = await sb
@@ -3367,14 +3189,7 @@ async function handleDbDelete(req, res) {
     }
 
     const sb = getSupabaseClient();
-    if (!sb) {
-      if (cleanTable in mockStore) {
-        mockStore[cleanTable] = mockStore[cleanTable].filter(item =>
-          String(item[matchResult.field]) !== String(matchResult.value)
-        );
-      }
-      return res.json({ success: true, error: null });
-    }
+    if (!sb) return res.status(503).json({ success: false, error: { message: 'Database belum terkonfigurasi.' } });
 
     if (cleanTable === 'freelancers' && matchResult.field === 'id') {
       try {

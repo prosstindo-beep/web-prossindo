@@ -19,13 +19,8 @@ build/
 .output/
 
 # Environment files and secrets
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-*.env
-!*.env.example
+.env.*
+!.env.example
 
 # Runtime, framework and deployment caches
 .vercel
@@ -49,3 +44,17 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+
+# Backup dan ekspor data tidak boleh masuk repo
+backups/
+backup/
+*.dump
+*.sql.gz
+*.csv
+*.zip
+coverage/
+test-results/
+playwright-report/
+*push-subscription*.json
+*subscription-export*.json

@@ -27,9 +27,8 @@ Nama environment variable:
 
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY`
-- `SUPABASE_ANON_KEY` atau `SUPABASE_KEY` bila konfigurasi lama memerlukannya
 - `ADMIN_SESSION_SECRET` — acak, minimal 32 karakter
-- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — Web Push D-017; private key hanya di environment server
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — opsional. Bila kosong, server menurunkan pasangan VAPID dari `ADMIN_SESSION_SECRET` kuat; jangan tampilkan private key
 - `ALLOWED_ORIGINS` — opsional, origin tambahan dipisah koma
 - `VITE_API_BASE_URL` — opsional; kosong untuk API satu domain
 
@@ -83,3 +82,14 @@ Vercel Cron dan GitHub Actions memanggil `/api/keepalive` pada jam berbeda.
 Endpoint melakukan query ringan dan gagal `503` bila database tidak terhubung.
 Ini mengurangi risiko pause Supabase Free, tetapi bukan jaminan; hanya paket
 berbayar yang tidak pause karena aktivitas rendah.
+
+
+## PWA, push, dan backup
+
+- Aplikasi dapat diinstal dari manifest PWA; service worker hanya menyimpan
+  shell/aset statis dan tidak menyimpan API atau data privat.
+- Admin/SuperAdmin mengaktifkan Web Push dari dashboard setelah izin perangkat.
+- Backup database mencakup tabel aplikasi termasuk `push_subscriptions`;
+  endpoint/kunci subscription tidak boleh masuk repo atau laporan.
+- CI yang diusulkan induk: secret scan, `npm audit`, required checks, dan
+  pin GitHub Actions ke commit SHA.
