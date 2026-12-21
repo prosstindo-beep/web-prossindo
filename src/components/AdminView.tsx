@@ -61,7 +61,7 @@ interface AdminViewProps {
   onUpdateMember: (id: number | string, data: Record<string, unknown>) => Promise<boolean>;
   onSetMemberStatus: (id: number | string, isActive: boolean) => Promise<boolean>;
   onRevokeMemberSessions: (id: number | string) => Promise<boolean>;
-  onDeleteMember: (username: string) => Promise<boolean>;
+  onDeleteMember: (id: number | string, name: string) => Promise<boolean>;
   onDeleteLead: (id: number | string) => Promise<boolean>;
   onOpenEditWaModal: () => void;
   onRefreshLeads: () => Promise<void>;
@@ -164,7 +164,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       } else if (deleteConfirmation.type === 'admin') {
         await onDeleteAdmin(deleteConfirmation.id);
       } else if (deleteConfirmation.type === 'member') {
-        await onDeleteMember(String(deleteConfirmation.id));
+        await onDeleteMember(deleteConfirmation.id, deleteConfirmation.name);
       } else if (deleteConfirmation.type === 'lead') {
         await onDeleteLead(deleteConfirmation.id);
       }
@@ -1295,7 +1295,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       {isSuperAdmin ? (
                         <button
                           type="button"
-                          onClick={() => setDeleteConfirmation({ type: 'member', id: m.username, name: m.name || m.username })}
+                          onClick={() => m.id !== undefined && setDeleteConfirmation({ type: 'member', id: m.id, name: m.name || m.username })}
                           className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50"
                           title="Hapus member"
                           aria-label="Hapus member"

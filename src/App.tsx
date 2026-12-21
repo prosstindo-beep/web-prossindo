@@ -517,11 +517,14 @@ export default function App() {
     return false;
   };
 
-  const handleDeleteMember = async (username: string): Promise<boolean> => {
-    const res = await dbProxy.delete('members', { username });
+  const handleDeleteMember = async (
+    id: number | string,
+    name: string
+  ): Promise<boolean> => {
+    const res = await dbProxy.delete('members', { id });
     if (res.success || !res.error) {
-      addToast(`Member "${username}" berhasil dihapus.`, 'success');
-      setMembers((prev) => prev.filter((m) => m.username !== username));
+      addToast(`Member "${name}" berhasil dihapus.`, 'success');
+      setMembers((prev) => prev.filter((m) => String(m.id) !== String(id)));
       await loadMemberLoginRequests();
       return true;
     }

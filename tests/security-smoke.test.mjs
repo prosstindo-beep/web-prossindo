@@ -131,3 +131,12 @@ test('edit member menghormati D-010 dan menandai perubahan identitas', () => {
   assert.match(buildMemberEditUpdate('super_admin', current, { name: 'Member Uji', username: 'x', email: '' }).error, /Username/);
   assert.match(buildMemberEditUpdate('super_admin', current, { name: 'Member Uji', username: 'member-uji', email: 'salah' }).error, /email/);
 });
+
+
+test('hapus member memakai id unik, bukan username', async () => {
+  const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const adminView = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
+  assert.match(app, /dbProxy\.delete\('members', \{ id \}\)/);
+  assert.doesNotMatch(app, /dbProxy\.delete\('members', \{ username \}\)/);
+  assert.match(adminView, /type: 'member', id: m\.id/);
+});
