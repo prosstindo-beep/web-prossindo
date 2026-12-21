@@ -11,7 +11,7 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ADMIN_SESSION_SECRET;
 
-const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, validatePushSubscription, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
 let server;
 let baseUrl;
 
@@ -304,4 +304,32 @@ test('D-016 header tidak membuka dashboard sebelum ganti password', async () => 
   assert.match(navbar, /!mustChangePassword && currentView === 'admin'/);
   const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.match(app, /currentUser\?\.must_change_password[\s\S]*setCurrentView\('password-change'\)/);
+});
+
+
+test('D-017 PWA aman dan Web Push admin', async () => {
+  assert.equal(validatePushSubscription({ endpoint: 'http://example.com/push', keys: { p256dh: 'x', auth: 'y' } }), null);
+  assert.deepEqual(
+    validatePushSubscription({ endpoint: 'https://example.com/push', keys: { p256dh: 'x', auth: 'y' } }),
+    { endpoint: 'https://example.com/push', p256dh: 'x', auth: 'y' }
+  );
+  const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8'));
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.icons.some((icon) => icon.sizes === '192x192'));
+  assert.ok(manifest.icons.some((icon) => icon.sizes === '512x512' && icon.purpose === 'maskable'));
+  const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /url\.pathname\.startsWith\('\/api\/'\)/);
+  assert.match(sw, /showNotification/);
+  assert.match(sw, /notificationclick/);
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /\/api\/push\/subscribe/);
+  assert.match(server, /statusCode === 410/);
+  assert.match(server, /prossindo-member-approval/);
+  assert.match(server, /prossindo-wa-lead/);
+  const migration = await readFile(new URL('../supabase/migrations/20261222_d017_push_subscriptions.sql', import.meta.url), 'utf8');
+  assert.match(migration, /enable row level security/);
+  assert.match(migration, /revoke all/);
+  const controls = await readFile(new URL('../src/components/PwaPushControls.tsx', import.meta.url), 'utf8');
+  assert.match(controls, /Instal aplikasi/);
+  assert.match(controls, /Aktifkan notifikasi/);
 });

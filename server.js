@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { createClient } from '@supabase/supabase-js';
+import * as webPush from 'web-push';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -889,6 +890,115 @@ app.use((req,res,next)=>{
   }
   next();
 });
+
+// D-017 Web Push: VAPID hanya dari environment, payload minim, dan
+// kegagalan push tidak pernah menggagalkan login member atau lead.
+export function getPushConfig() {
+  return {
+    publicKey: process.env.VAPID_PUBLIC_KEY || '',
+    privateKey: process.env.VAPID_PRIVATE_KEY || '',
+    subject: process.env.VAPID_SUBJECT || 'mailto:admin@prossindo.vercel.app'
+  };
+}
+
+export function validatePushSubscription(subscription) {
+  const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint.trim() : '';
+  const p256dh = typeof subscription?.keys?.p256dh === 'string' ? subscription.keys.p256dh.trim() : '';
+  const auth = typeof subscription?.keys?.auth === 'string' ? subscription.keys.auth.trim() : '';
+  let parsed;
+  try { parsed = new URL(endpoint); } catch { return null; }
+  if (parsed.protocol !== 'https:' || endpoint.length > 2048 || !p256dh || p256dh.length > 512 || !auth || auth.length > 512) return null;
+  return { endpoint, p256dh, auth };
+}
+
+async function sendPushToAdmins(payload) {
+  try {
+    const config = getPushConfig();
+    const sb = getSupabaseClient();
+    if (!config.publicKey || !config.privateKey || !sb) return { sent: 0, skipped: true };
+    webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+    const [{ data: admins, error: adminError }, { data: subscriptions, error: subError }] = await Promise.all([
+      sb.from('admins').select('id').eq('is_active', true).in('role', ['admin', 'super_admin']),
+      sb.from('push_subscriptions').select('id, admin_id, endpoint, p256dh, auth')
+    ]);
+    if (adminError || subError || !Array.isArray(admins) || !Array.isArray(subscriptions)) return { sent: 0, skipped: true };
+    const activeAdminIds = new Set(admins.map((admin) => String(admin.id)));
+    let sent = 0;
+    await Promise.all(subscriptions
+      .filter((sub) => activeAdminIds.has(String(sub.admin_id)))
+      .map(async (sub) => {
+        try {
+          await webPush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            JSON.stringify(payload),
+            { TTL: 3600, urgency: 'high' }
+          );
+          sent += 1;
+        } catch (error) {
+          if (error?.statusCode === 404 || error?.statusCode === 410) {
+            await sb.from('push_subscriptions').delete().eq('id', sub.id);
+          }
+        }
+      }));
+    return { sent, skipped: false };
+  } catch {
+    return { sent: 0, skipped: true };
+  }
+}
+
+app.get('/api/push/config', sensitiveLimiter, async (req, res) => {
+  const auth = await requireAdminAuth(req, res);
+  if (!auth) return;
+  const config = getPushConfig();
+  return res.json({ success: true, configured: Boolean(config.publicKey && config.privateKey), publicKey: config.publicKey || null });
+});
+
+app.post('/api/push/subscribe', mutationLimiter, async (req, res) => {
+  const auth = await requireAdminAuth(req, res);
+  if (!auth) return;
+  const subscription = validatePushSubscription(req.body?.subscription);
+  if (!subscription) return res.status(400).json({ success: false, message: 'Data langganan notifikasi tidak valid.' });
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat diaktifkan.' });
+  const { error } = await sb.from('push_subscriptions').upsert([{
+    admin_id: String(auth.user.id),
+    endpoint: subscription.endpoint,
+    p256dh: subscription.p256dh,
+    auth: subscription.auth,
+    user_agent: String(req.headers['user-agent'] || '').slice(0, 500),
+    updated_at: new Date().toISOString()
+  }], { onConflict: 'endpoint' });
+  if (error) return res.status(503).json({ success: false, message: 'Notifikasi belum aktif. Migrasi D-017 mungkin belum dijalankan.' });
+  await auditLog(req, { ...auth.user, role: auth.role }, 'push.subscribe', 'admin', auth.user.id);
+  return res.json({ success: true, message: 'Notifikasi perangkat ini aktif.' });
+});
+
+app.post('/api/push/unsubscribe', mutationLimiter, async (req, res) => {
+  const auth = await requireAdminAuth(req, res);
+  if (!auth) return;
+  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+  if (!endpoint || endpoint.length > 2048) return res.status(400).json({ success: false, message: 'Endpoint notifikasi tidak valid.' });
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat dimatikan.' });
+  const { error } = await sb.from('push_subscriptions').delete().eq('endpoint', endpoint).eq('admin_id', String(auth.user.id));
+  if (error) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat dimatikan.' });
+  await auditLog(req, { ...auth.user, role: auth.role }, 'push.unsubscribe', 'admin', auth.user.id);
+  return res.json({ success: true, message: 'Notifikasi perangkat ini dimatikan.' });
+});
+
+app.post('/api/push/test', mutationLimiter, async (req, res) => {
+  const auth = await requireAdminAuth(req, res);
+  if (!auth) return;
+  const result = await sendPushToAdmins({
+    title: 'PROSS INDO',
+    body: 'Notifikasi uji berhasil. Dashboard siap menerima pemberitahuan.',
+    tag: 'prossindo-test',
+    url: '/?dashboard=approval'
+  });
+  if (result.skipped) return res.status(503).json({ success: false, message: 'Push belum terkonfigurasi atau belum ada langganan aktif.' });
+  return res.json({ success: true, sent: result.sent, message: 'Notifikasi uji dikirim.' });
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
@@ -1722,6 +1832,12 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       });
     }
 
+    void sendPushToAdmins({
+      title: 'Permintaan masuk member',
+      body: `Member @${member.username} menunggu persetujuan login.`,
+      tag: 'prossindo-member-approval',
+      url: '/?dashboard=approval'
+    });
     return res.status(202).json({
       success: true,
       status: 'pending',
@@ -3005,6 +3121,14 @@ async function handleDbInsert(req, res) {
           member.id || member.username
         );
       }
+    }
+    if (cleanTable === 'wa_leads') {
+      void sendPushToAdmins({
+        title: 'Lead WhatsApp baru',
+        body: 'Ada permintaan member baru di dashboard Lead WhatsApp.',
+        tag: 'prossindo-wa-lead',
+        url: '/?dashboard=leads'
+      });
     }
     return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(data, auth.role) : data, error: null });
   } catch (err) {

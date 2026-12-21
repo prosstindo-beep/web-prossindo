@@ -195,6 +195,15 @@ export default function App() {
   // Initial Load: WhatsApp config dan pemulihan sesi.
   // Katalog sengaja tidak dimuat sebelum sesi sah terverifikasi.
   useEffect(() => {
+    if (currentView !== 'admin') return;
+    const target = new URLSearchParams(window.location.search).get('dashboard');
+    const id = target === 'leads' ? 'lead-whatsapp' : target === 'approval' ? 'persetujuan-member' : null;
+    if (!id) return;
+    const timer = window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350);
+    return () => window.clearTimeout(timer);
+  }, [currentView]);
+
+  useEffect(() => {
     const restoreSession = async () => {
       try {
         // Cookie HttpOnly adalah sumber sesi utama. localStorage hanya

@@ -29,6 +29,7 @@ Nama environment variable:
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `SUPABASE_ANON_KEY` atau `SUPABASE_KEY` bila konfigurasi lama memerlukannya
 - `ADMIN_SESSION_SECRET` — acak, minimal 32 karakter
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — Web Push D-017; private key hanya di environment server
 - `ALLOWED_ORIGINS` — opsional, origin tambahan dipisah koma
 - `VITE_API_BASE_URL` — opsional; kosong untuk API satu domain
 

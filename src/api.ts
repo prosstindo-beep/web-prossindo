@@ -894,3 +894,29 @@ export async function setMemberStatusApi(
     return { success: false, message: 'Terjadi kesalahan jaringan saat mengubah status member.' };
   }
 }
+
+
+export async function fetchPushConfigApi(): Promise<{ configured: boolean; publicKey: string | null }> {
+  const res = await fetch(`${API_BASE}/api/push/config`, { credentials: 'include', headers: { Accept: 'application/json' } });
+  const data = await res.json().catch(() => ({}));
+  return { configured: Boolean(res.ok && data.configured), publicKey: data.publicKey || null };
+}
+
+async function pushMutation(path: string, body?: unknown): Promise<{ success: boolean; message?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    return { success: Boolean(res.ok && data.success), message: data.message };
+  } catch {
+    return { success: false, message: 'Terjadi kesalahan jaringan.' };
+  }
+}
+
+export const subscribePushApi = (subscription: PushSubscriptionJSON) => pushMutation('/api/push/subscribe', { subscription });
+export const unsubscribePushApi = (endpoint: string) => pushMutation('/api/push/unsubscribe', { endpoint });
+export const testPushApi = () => pushMutation('/api/push/test');
