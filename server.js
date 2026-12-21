@@ -913,6 +913,13 @@ app.get('/api/keepalive', keepaliveLimiter, async (req, res) => {
 });
 
 // D-010: identitas member dan nomor WhatsApp penerima lead khusus SuperAdmin.
+export function memberCreatorFields(auth = {}) {
+  return {
+    created_by_username: String(auth.user?.username || auth.username || '').slice(0, 100),
+    created_by_role: auth.role === 'super_admin' ? 'super_admin' : 'admin'
+  };
+}
+
 export function canPerformAdminUpdate(role, table, updateData = {}) {
   if (role === 'super_admin') return true;
   if (role !== 'admin') return false;
@@ -2207,7 +2214,7 @@ const DB_TABLE_RULES = {
   },
   members: {
     readAccess: 'admin',
-    select: ['id', 'username', 'name', 'email', 'is_active', 'created_at'],
+    select: ['id', 'username', 'name', 'email', 'is_active', 'created_at', 'created_by_username', 'created_by_role'],
     order: ['id', 'username', 'name', 'email', 'is_active', 'created_at'],
     filter: ['id', 'username', 'name', 'email'],
     defaultLimit: 500,
@@ -2734,37 +2741,29 @@ async function handleDbSelect(req, res) {
       return res.json({ data: list, error: null });
     }
 
-    let query = sb.from(cleanTable).select(options.selectFields.join(','));
-
-    if (options.filterField) {
-      if (options.ilike) {
-        query = query.ilike(options.filterField, escapeLikePattern(options.filterValue));
-      } else {
-        query = query.eq(options.filterField, options.filterValue);
+    const buildQuery = (fields) => {
+      let query = sb.from(cleanTable).select(fields.join(','));
+      if (options.filterField) {
+        query = options.ilike
+          ? query.ilike(options.filterField, escapeLikePattern(options.filterValue))
+          : query.eq(options.filterField, options.filterValue);
       }
-    }
-    if (options.order) {
-      query = query.order(options.order, { ascending: options.ascending });
-    }
-    query = query.limit(options.limit);
+      if (options.order) query = query.order(options.order, { ascending: options.ascending });
+      return query.limit(options.limit);
+    };
+    const runQuery = async (fields) => {
+      const query = buildQuery(fields);
+      if (options.single) return query.single();
+      if (options.maybeSingle) return query.maybeSingle();
+      return query;
+    };
 
-    if (options.single) {
-      const { data, error } = await query.single();
-      if (error) {
-        return res.status(200).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
-      }
-      return res.json({ data, error: null });
+    let { data, error } = await runQuery(options.selectFields);
+    if (error && cleanTable === 'members' && /created_by_(username|role)/i.test(error.message || '')) {
+      ({ data, error } = await runQuery(
+        options.selectFields.filter((field) => !field.startsWith('created_by_'))
+      ));
     }
-
-    if (options.maybeSingle) {
-      const { data, error } = await query.maybeSingle();
-      if (error) {
-        return res.status(200).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
-      }
-      return res.json({ data, error: null });
-    }
-
-    const { data, error } = await query;
     if (error) {
       return res.status(200).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
     }
@@ -2839,6 +2838,14 @@ async function handleDbInsert(req, res) {
       records.push(sanitized.record);
     }
 
+    if (cleanTable === 'members') {
+      records = records.map(record => ({
+        ...record,
+        is_active: true,
+        ...memberCreatorFields(auth)
+      }));
+    }
+
     const sb = getSupabaseClient();
     if (!sb) {
       records = records.map(record => ({
@@ -2888,10 +2895,23 @@ async function handleDbInsert(req, res) {
       })));
     }
 
-    const { data, error } = await sb
+    let { data, error } = await sb
       .from(cleanTable)
       .insert(records)
       .select(DB_TABLE_RULES[cleanTable].select.join(','));
+
+    // Aman bila kode ter-deploy sebelum migrasi D-011: ulangi tanpa kolom
+    // pembuat; audit log tetap mencatat aktor. Setelah migrasi, tanda tampil.
+    if (error && cleanTable === 'members' && /created_by_(username|role)/i.test(error.message || '')) {
+      const legacyRecords = records.map(({ created_by_username, created_by_role, ...record }) => record);
+      const legacySelect = DB_TABLE_RULES.members.select
+        .filter((column) => !column.startsWith('created_by_'))
+        .join(',');
+      ({ data, error } = await sb.from(cleanTable).insert(legacyRecords).select(legacySelect));
+      if (!error && Array.isArray(data)) {
+        data = data.map((row, index) => ({ ...row, ...memberCreatorFields(auth) }));
+      }
+    }
 
     if (error) {
       if (cleanTable === 'members' && error.code === '23505') {
@@ -2903,6 +2923,17 @@ async function handleDbInsert(req, res) {
       return res.status(400).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
     }
 
+    if (cleanTable === 'members' && Array.isArray(data)) {
+      for (const member of data) {
+        await auditLog(
+          req,
+          { ...auth.user, role: auth.role },
+          'member.create',
+          'members',
+          member.id || member.username
+        );
+      }
+    }
     return res.json({ data, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Insert:', err.message || err);

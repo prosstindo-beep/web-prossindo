@@ -11,7 +11,7 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ADMIN_SESSION_SECRET;
 
-const { default: app, canPerformAdminUpdate, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+const { default: app, canPerformAdminUpdate, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
 let server;
 let baseUrl;
 
@@ -215,4 +215,28 @@ test('dokumentasi, meta privat, lazy dashboard, dan kartu semantik', async () =>
   const catalog = await readFile(new URL('../src/components/CatalogView.tsx', import.meta.url), 'utf8');
   assert.match(catalog, /<article/);
   assert.match(catalog, /focus-visible:outline-blue-700/);
+});
+
+
+test('D-011 member langsung aktif bertanda pembuat dan audit', async () => {
+  assert.deepEqual(
+    memberCreatorFields({ role: 'admin', user: { username: 'admin-satu' } }),
+    { created_by_username: 'admin-satu', created_by_role: 'admin' }
+  );
+  assert.deepEqual(
+    memberCreatorFields({ role: 'super_admin', user: { username: 'admin' } }),
+    { created_by_username: 'admin', created_by_role: 'super_admin' }
+  );
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /is_active: true,\s*\.\.\.memberCreatorFields\(auth\)/);
+  assert.match(server, /'member\.create'/);
+  const migration = await readFile(
+    new URL('../supabase/migrations/20261222_d011_member_creator.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(migration, /created_by_username/);
+  assert.match(migration, /created_by_role/);
+  const adminView = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
+  assert.match(adminView, /Dibuat oleh @/);
+  assert.match(adminView, /Pembuat belum tercatat/);
 });

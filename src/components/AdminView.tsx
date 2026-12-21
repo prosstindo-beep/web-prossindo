@@ -1281,7 +1281,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </span>
                       </div>
                       <p className="mt-1 break-all text-xs text-slate-600">
-                        @{m.username}{m.email ? ` · ${m.email}` : ''}
+                        @{m.username}{m.email ? ` · ${m.email}` : ''}{m.created_by_username ? ` · Dibuat oleh @${m.created_by_username} (${m.created_by_role === 'super_admin' ? 'SuperAdmin' : 'Admin'})` : ' · Pembuat belum tercatat'}
                       </p>
                     </div>
                     <div className="mt-3 flex flex-wrap items-center gap-2 sm:mt-0 sm:shrink-0">

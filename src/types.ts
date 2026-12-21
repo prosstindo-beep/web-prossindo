@@ -16,6 +16,8 @@ export interface Member {
   email?: string | null;
   is_active?: boolean;
   created_at?: string;
+  created_by_username?: string | null;
+  created_by_role?: 'admin' | 'super_admin' | null;
 }
 
 export type AdminRole = 'super_admin' | 'admin';
