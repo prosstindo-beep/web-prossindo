@@ -160,6 +160,7 @@ const waLeadsLimiter = rateLimit({
 
 const sensitiveLimiter = rateLimit({windowMs:60*1000,max:60,standardHeaders:true,legacyHeaders:false,validate:{xForwardedForHeader:false,forwardedHeader:false,trustProxy:false},message:{success:false,message:'Terlalu banyak permintaan. Tunggu sebentar.'}});
 const mutationLimiter = rateLimit({windowMs:60*1000,max:30,standardHeaders:true,legacyHeaders:false,validate:{xForwardedForHeader:false,forwardedHeader:false,trustProxy:false},message:{success:false,message:'Terlalu banyak perubahan. Tunggu sebentar.'}});
+const keepaliveLimiter = rateLimit({windowMs:60*60*1000,max:30,standardHeaders:true,legacyHeaders:false,validate:{xForwardedForHeader:false,forwardedHeader:false,trustProxy:false},message:{status:'error',message:'Terlalu banyak permintaan keepalive.'}});
 const uploadLimiter = rateLimit({windowMs:60*1000,max:10,standardHeaders:true,legacyHeaders:false,validate:{xForwardedForHeader:false,forwardedHeader:false,trustProxy:false},message:{success:false,message:'Terlalu banyak unggahan. Tunggu sebentar.'}});
 
 // Middleware untuk menerapkan waLeadsLimiter khusus operasi tabel wa_leads
@@ -918,6 +919,52 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// Keepalive Supabase Free: query database ringan nyata, tanpa mengembalikan
+// data tabel. Cooldown global per instance mencegah banjir dari IP berganti;
+// kegagalan tidak mengaktifkan cooldown. Gagal tertutup agar cron terlihat
+// gagal bila database bermasalah.
+export const KEEPALIVE_COOLDOWN_MS = 60 * 60 * 1000;
+export function isKeepaliveCooldownActive(lastSuccessAt, now = Date.now()) {
+  return Number.isFinite(lastSuccessAt) && now - lastSuccessAt < KEEPALIVE_COOLDOWN_MS;
+}
+let lastKeepaliveSuccessAt = 0;
+let keepaliveInFlight = null;
+
+app.get('/api/keepalive', keepaliveLimiter, async (req, res) => {
+  if (isKeepaliveCooldownActive(lastKeepaliveSuccessAt)) {
+    return res.json({ status: 'ok', timestamp: new Date().toISOString(), cached: true });
+  }
+  const sb = getSupabaseClient();
+  if (!sb) {
+    return res.status(503).json({ status: 'error', timestamp: new Date().toISOString() });
+  }
+  try {
+    if (!keepaliveInFlight) {
+      const tables = ['admin_config', 'members', 'freelancers'];
+      keepaliveInFlight = Promise.all(tables.map(table =>
+        sb.from(table).select('id', { count: 'exact', head: true }).limit(1)
+      )).finally(() => { keepaliveInFlight = null; });
+    }
+    const results = await keepaliveInFlight;
+    if (results.some(result => result.error)) {
+      return res.status(503).json({ status: 'error', timestamp: new Date().toISOString() });
+    }
+    lastKeepaliveSuccessAt = Date.now();
+    return res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  } catch {
+    return res.status(503).json({ status: 'error', timestamp: new Date().toISOString() });
+  }
+});
+
+// D-010: identitas member dan nomor WhatsApp penerima lead khusus SuperAdmin.
+export function canPerformAdminUpdate(role, table, updateData = {}) {
+  if (role === 'super_admin') return true;
+  if (role !== 'admin') return false;
+  if (table === 'admin_config') return false;
+  if (table === 'members' && ('username' in updateData || 'email' in updateData)) return false;
+  return true;
+}
+
 // Endpoint status sistem (kredensial Supabase terisolasi dan TIDAK dibocorkan ke client)
 app.get('/api/config', (req, res) => {
   const { supabaseUrl } = getSupabaseConfig();
@@ -945,6 +992,9 @@ app.post('/api/config/wa', mutationLimiter, async (req, res) => {
   const adminAuth = await verifyAdminAuth(req);
   if (!adminAuth) {
     return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi admin aktif diperlukan.' });
+  }
+  if (!canPerformAdminUpdate(adminAuth.role, 'admin_config', { wa_number: true })) {
+    return res.status(403).json({ success: false, message: 'Nomor WhatsApp penerima lead hanya dapat diubah SuperAdmin.' });
   }
 
   const { wa_number } = req.body || {};
@@ -2937,6 +2987,14 @@ async function handleDbUpdate(req, res) {
       return res.status(400).json({ data: null, error: { message: sanitized.error } });
     }
     let updateData = sanitized.data;
+    if (!canPerformAdminUpdate(auth.role, cleanTable, updateData)) {
+      return res.status(403).json({
+        data: null,
+        error: { message: cleanTable === 'admin_config'
+          ? 'Nomor WhatsApp penerima lead hanya dapat diubah SuperAdmin.'
+          : 'Username dan email member hanya dapat diubah SuperAdmin.' }
+      });
+    }
 
     const sb = getSupabaseClient();
     if (!sb) {

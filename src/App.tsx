@@ -46,7 +46,7 @@ import {
 
 export default function App() {
   // Navigation & User State
-  const [currentView, setCurrentView] = useState<'login' | 'catalog' | 'detail' | 'admin'>('login');
+  const [currentView, setCurrentView] = useState<'loading' | 'login' | 'catalog' | 'detail' | 'admin'>('loading');
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
 
   // Data Collections
@@ -62,6 +62,7 @@ export default function App() {
 
   // Loading States
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
+  const [dashboardLoading, setDashboardLoading] = useState<boolean>(true);
   const [adminLoginLoading, setAdminLoginLoading] = useState<boolean>(false);
   const [memberLoginLoading, setMemberLoginLoading] = useState<boolean>(false);
 
@@ -134,28 +135,33 @@ export default function App() {
   // Fetch Admin-only Data Collections. Admin dan SuperAdmin mengelola
   // member; daftar admin dan antrean persetujuan hanya untuk SuperAdmin.
   const loadAdminData = useCallback(async (roleOverride?: CurrentUser['role']) => {
-    const role = roleOverride || currentUser?.role;
-    const isSuperAdmin = role === 'super_admin';
+    setDashboardLoading(true);
+    try {
+      const role = roleOverride || currentUser?.role;
+      const isSuperAdmin = role === 'super_admin';
 
-    const [adminList, membersRes, leadsRes, loginRequests] = await Promise.all([
-      isSuperAdmin ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
-      dbProxy.select<Member>('members'),
-      dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
-      isSuperAdmin ? fetchMemberLoginRequestsApi() : Promise.resolve([] as MemberLoginRequest[])
-    ]);
+      const [adminList, membersRes, leadsRes, loginRequests] = await Promise.all([
+        isSuperAdmin ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
+        dbProxy.select<Member>('members'),
+        dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
+        isSuperAdmin ? fetchMemberLoginRequestsApi() : Promise.resolve([] as MemberLoginRequest[])
+      ]);
 
-    if (membersRes.error?.status === 401 || leadsRes.error?.status === 401) {
-      clearSessionAndRequireLogin();
-      return;
-    }
+      if (membersRes.error?.status === 401 || leadsRes.error?.status === 401) {
+        clearSessionAndRequireLogin();
+        return;
+      }
 
-    setAdmins(adminList);
-    setMemberLoginRequests(loginRequests);
-    if (membersRes.data && Array.isArray(membersRes.data)) {
-      setMembers(membersRes.data);
-    }
-    if (leadsRes.data && Array.isArray(leadsRes.data)) {
-      setWaLeads(leadsRes.data);
+      setAdmins(adminList);
+      setMemberLoginRequests(loginRequests);
+      if (membersRes.data && Array.isArray(membersRes.data)) {
+        setMembers(membersRes.data);
+      }
+      if (leadsRes.data && Array.isArray(leadsRes.data)) {
+        setWaLeads(leadsRes.data);
+      }
+    } finally {
+      setDashboardLoading(false);
     }
   }, [clearSessionAndRequireLogin, currentUser?.role]);
 
@@ -637,6 +643,9 @@ export default function App() {
 
       {/* Main Content Areas based on currentView */}
       <main className="flex-1">
+        {currentView === 'loading' && (
+          <div className="flex min-h-[50dvh] items-center justify-center px-4 text-sm font-semibold text-slate-600" role="status" aria-live="polite">Memeriksa sesi...</div>
+        )}
         {currentView === 'login' && (
           <LoginView
             onRequestMemberLogin={handleRequestMemberLogin}
@@ -685,7 +694,7 @@ export default function App() {
             memberLoginRequests={memberLoginRequests}
             waLeads={waLeads}
             adminWa={adminWa}
-            loading={false}
+            loading={dashboardLoading || catalogLoading}
             onSaveFreelancer={handleSaveFreelancer}
             onDeleteFreelancer={handleDeleteFreelancer}
             onCreateAdmin={handleCreateAdmin}
@@ -707,7 +716,7 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      {currentView !== 'login' && (
+      {currentView !== 'login' && currentView !== 'loading' && (
         <footer className="border-t border-slate-200/80 bg-white py-6 mt-12">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-center text-xs text-slate-500">
             <div className="flex items-center gap-2">

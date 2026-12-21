@@ -6,7 +6,10 @@
     "dev": "node server.js",
     "build": "vite build",
     "lint": "node --check server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node --check server.js && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",

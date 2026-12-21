@@ -408,15 +408,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <dl className="grid grid-cols-3 gap-3 text-left sm:min-w-[420px]">
             <div className="rounded-xl bg-slate-50 p-3">
               <dt className="text-xs font-semibold text-slate-500">Talent</dt>
-              <dd className="mt-1 text-2xl font-bold text-slate-900">{freelancers.length}</dd>
+              <dd className="mt-1 text-2xl font-bold text-slate-900" aria-label={loading ? 'Memuat data' : undefined}>{loading ? '…' : freelancers.length}</dd>
             </div>
             <div className="rounded-xl bg-slate-50 p-3">
               <dt className="text-xs font-semibold text-slate-500">Member</dt>
-              <dd className="mt-1 text-2xl font-bold text-slate-900">{members.length}</dd>
+              <dd className="mt-1 text-2xl font-bold text-slate-900" aria-label={loading ? 'Memuat data' : undefined}>{loading ? '…' : members.length}</dd>
             </div>
             <div className="rounded-xl bg-slate-50 p-3">
               <dt className="text-xs font-semibold text-slate-500">Lead WA</dt>
-              <dd className="mt-1 text-2xl font-bold text-slate-900">{waLeads.length}</dd>
+              <dd className="mt-1 text-2xl font-bold text-slate-900" aria-label={loading ? 'Memuat data' : undefined}>{loading ? '…' : waLeads.length}</dd>
             </div>
           </dl>
         </div>
@@ -462,13 +462,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <span>Tes Nomor WA</span>
           </a>
 
-          <button
-            onClick={onOpenEditWaModal}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-all"
-          >
-            <Edit3 className="w-3.5 h-3.5" />
-            <span>Ubah Nomor WA</span>
-          </button>
+          {isSuperAdmin ? (
+            <button
+              onClick={onOpenEditWaModal}
+              className="flex-1 sm:flex-none inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Ubah Nomor WA</span>
+            </button>
+          ) : (
+            <span className="inline-flex min-h-11 items-center rounded-lg bg-slate-100 px-3 text-xs font-semibold text-slate-600">
+              Ubah nomor WA: khusus SuperAdmin
+            </span>
+          )}
         </div>
       </div>
 
@@ -562,13 +568,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         </div>
 
-        <form onSubmit={handleChangeCredentialsSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <form onSubmit={handleChangeCredentialsSubmit} autoComplete="off" className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <label className="block">
             <span className="mb-1.5 block text-sm font-semibold text-slate-700">Password lama</span>
             <input
             type="password"
             required
-            autoComplete="current-password"
+            autoComplete="off"
+            name="prossindo-current-password-check"
+            data-lpignore="true"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
             placeholder="Password lama..."
@@ -1138,6 +1146,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </h3>
             </div>
           </div>
+
+          {!isSuperAdmin && (
+            <p className="mb-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Username dan email member yang sudah terdaftar hanya dapat diubah SuperAdmin.
+            </p>
+          )}
 
           {/* Form Tambah Member */}
           <form onSubmit={handleCreateMemberSubmit} className="flex flex-col gap-2.5 mb-6">

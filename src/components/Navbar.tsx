@@ -4,7 +4,7 @@ import { Shield, LogOut, LayoutGrid } from 'lucide-react';
 
 interface NavbarProps {
   currentUser: CurrentUser | null;
-  currentView: 'login' | 'catalog' | 'detail' | 'admin';
+  currentView: 'loading' | 'login' | 'catalog' | 'detail' | 'admin';
   onChangeView: (view: 'catalog' | 'admin') => void;
   onLogout: () => void;
 }
@@ -15,7 +15,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onChangeView,
   onLogout
 }) => {
-  if (currentView === 'login') return null;
+  if (currentView === 'login' || currentView === 'loading') return null;
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
   const roleLabel = currentUser?.role === 'super_admin'

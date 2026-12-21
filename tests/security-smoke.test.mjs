@@ -1,0 +1,104 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+// Mode Vercel mencegah server.js membuka port tetap saat diimpor untuk test.
+process.env.VERCEL = '1';
+process.env.NODE_ENV = 'production';
+delete process.env.SUPABASE_URL;
+delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+delete process.env.ADMIN_SESSION_SECRET;
+
+const { default: app, canPerformAdminUpdate, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+let server;
+let baseUrl;
+
+before(async () => {
+  server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise(resolve => server.close(resolve));
+});
+
+test('health hidup dan API tidak di-cache', async () => {
+  const res = await fetch(`${baseUrl}/api/health`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.ok(res.headers.get('content-security-policy'));
+});
+
+test('anonim ditolak dari katalog dan data admin', async () => {
+  for (const path of ['/api/db/freelancers', '/api/db/members', '/api/admin/list']) {
+    const res = await fetch(`${baseUrl}${path}`);
+    assert.equal(res.status, 401, path);
+  }
+});
+
+test('anonim ditolak dari upload dan hapus massal', async () => {
+  const upload = await fetch(`${baseUrl}/api/upload/freelancer-image`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ images: [] })
+  });
+  assert.equal(upload.status, 401);
+
+  const remove = await fetch(`${baseUrl}/api/db/freelancers`, {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ match: { status: 'Available' } })
+  });
+  assert.equal(remove.status, 401);
+});
+
+test('origin asing tidak menerima CORS', async () => {
+  const res = await fetch(`${baseUrl}/api/admin/login`, {
+    method: 'OPTIONS',
+    headers: { origin: 'https://evil.example' }
+  });
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+});
+
+test('guard peran penting tetap ada di server', async () => {
+  const source = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(source, /requireAdminAuth\(req, res, \{ superOnly: true \}\)/);
+  assert.match(source, /cleanTable === 'members' && auth\.role !== 'super_admin'/);
+  assert.match(source, /field !== 'id'/);
+  assert.match(source, /HttpOnly; SameSite=Lax/);
+});
+
+
+test('D-010 membatasi admin biasa tanpa melonggarkan SuperAdmin', () => {
+  assert.equal(canPerformAdminUpdate('admin', 'members', { username: 'baru' }), false);
+  assert.equal(canPerformAdminUpdate('admin', 'members', { email: 'baru@example.com' }), false);
+  assert.equal(canPerformAdminUpdate('admin', 'members', { name: 'Nama Baru' }), true);
+  assert.equal(canPerformAdminUpdate('admin', 'members', { is_active: false }), true);
+  assert.equal(canPerformAdminUpdate('admin', 'admin_config', { wa_number: '628123456789' }), false);
+  assert.equal(canPerformAdminUpdate('super_admin', 'members', { username: 'baru' }), true);
+  assert.equal(canPerformAdminUpdate('super_admin', 'admin_config', { wa_number: '628123456789' }), true);
+  assert.equal(canPerformAdminUpdate('member', 'members', { name: 'Nama Baru' }), false);
+});
+
+
+test('keepalive gagal tertutup tanpa Supabase dan cron valid', async () => {
+  const res = await fetch(`${baseUrl}/api/keepalive`);
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.deepEqual(Object.keys(body).sort(), ['status', 'timestamp']);
+  assert.equal(body.status, 'error');
+
+  const vercel = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.deepEqual(vercel.crons, [{ path: '/api/keepalive', schedule: '17 3 * * *' }]);
+
+  const workflow = await readFile(new URL('../.github/workflows/keepalive.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /cron: '43 9 \* \* \*'/);
+  assert.match(workflow, /curl --fail-with-body/);
+  assert.match(workflow, /https:\/\/prossindo\.vercel\.app\/api\/keepalive/);
+  assert.equal(KEEPALIVE_COOLDOWN_MS, 60 * 60 * 1000);
+  assert.equal(isKeepaliveCooldownActive(1000, 1000 + KEEPALIVE_COOLDOWN_MS - 1), true);
+  assert.equal(isKeepaliveCooldownActive(1000, 1000 + KEEPALIVE_COOLDOWN_MS), false);
+  assert.equal(isKeepaliveCooldownActive(0, Date.now()), false);
+});
