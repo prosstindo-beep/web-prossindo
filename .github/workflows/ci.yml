@@ -22,7 +22,7 @@ jobs:
         run: |
           pattern='-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-(proj-)?[A-Za-z0-9_-]{20,}'
           status=0
-          matches="$(git grep -I -l -E "$pattern" -- . ':(exclude).github/workflows/ci.yml' ':(exclude)package-lock.json')" || status=$?
+          matches="$(git grep -I -l -E -e "$pattern" -- . ':(exclude).github/workflows/ci.yml' ':(exclude)package-lock.json')" || status=$?
           if [ "$status" -eq 0 ]; then
             echo "::error::Pola secret ditemukan di file berikut (isi secret tidak ditampilkan):"
             printf '%s\n' "$matches"
