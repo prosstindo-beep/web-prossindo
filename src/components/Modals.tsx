@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Freelancer } from '../types';
 import talentPlaceholder from '../assets/talent-placeholder.svg';
+import { useAccessibleModal } from './accessibleModal';
 import { 
   ShieldCheck, 
   X, 
@@ -31,6 +32,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const modalRef = useAccessibleModal(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -45,7 +47,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   };
 
   return (
-    <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70">
+    <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="admin-login-title" className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70 outline-none">
       <div 
         className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
@@ -54,6 +56,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           onClick={onClose}
           className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
           title="Tutup"
+          aria-label="Tutup"
         >
           <X className="w-4 h-4" />
         </button>
@@ -63,7 +66,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-xl font-extrabold text-slate-900 tracking-tight">Masuk sebagai admin</h3>
+            <h3 id="admin-login-title" className="text-xl font-extrabold text-slate-900 tracking-tight">Masuk sebagai admin</h3>
           </div>
         </div>
 
@@ -155,6 +158,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
   const [memberName, setMemberName] = useState(defaultMemberName || '');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const modalRef = useAccessibleModal(isOpen && Boolean(talent), onClose);
 
   // Selalu perbarui dan isi otomatis nilai nama member ketika modal dibuka
   useEffect(() => {
@@ -209,7 +213,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
   };
 
   return (
-    <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70">
+    <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="contact-wa-title" className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70 outline-none">
       <div 
         className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
@@ -218,6 +222,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
           onClick={onClose}
           className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
           title="Tutup"
+          aria-label="Tutup"
         >
           <X className="w-4 h-4" />
         </button>
@@ -227,7 +232,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
             <MessageCircle className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Hubungi Admin via WhatsApp</h3>
+            <h3 id="contact-wa-title" className="text-lg font-bold text-slate-900">Hubungi Admin via WhatsApp</h3>
           </div>
         </div>
 
@@ -322,6 +327,7 @@ export const EditWaModal: React.FC<EditWaModalProps> = ({
 }) => {
   const [waNumber, setWaNumber] = useState(currentWa.replace(/[^0-9]/g, ''));
   const [loading, setLoading] = useState(false);
+  const modalRef = useAccessibleModal(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -336,7 +342,7 @@ export const EditWaModal: React.FC<EditWaModalProps> = ({
   };
 
   return (
-    <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70">
+    <div ref={modalRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="edit-wa-title" className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70 outline-none">
       <div 
         className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
@@ -345,6 +351,7 @@ export const EditWaModal: React.FC<EditWaModalProps> = ({
           onClick={onClose}
           className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
           title="Tutup"
+          aria-label="Tutup"
         >
           <X className="w-4 h-4" />
         </button>
@@ -354,7 +361,7 @@ export const EditWaModal: React.FC<EditWaModalProps> = ({
             <Phone className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Ubah Nomor WhatsApp Admin</h3>
+            <h3 id="edit-wa-title" className="text-lg font-bold text-slate-900">Ubah Nomor WhatsApp Admin</h3>
             <p className="text-xs text-slate-500">Nomor tujuan untuk semua lead talenta</p>
           </div>
         </div>
@@ -419,6 +426,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 }) => {
   const touchStartX = React.useRef<number | null>(null);
   const touchStartY = React.useRef<number | null>(null);
+  const modalRef = useAccessibleModal(isOpen && images.length > 0, onClose);
 
   if (!isOpen || images.length === 0) return null;
 
@@ -447,14 +455,20 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   };
 
   return (
-    <div 
-      className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex select-none items-center justify-center overflow-y-auto bg-black/95"
+    <div
+      ref={modalRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Foto talent"
+      className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex select-none items-center justify-center overflow-y-auto bg-black/95 outline-none"
       onClick={onClose}
     >
       <button
         onClick={onClose}
         className="absolute top-6 right-6 w-11 h-11 rounded-full bg-white/10 hover:bg-white/25 text-white flex items-center justify-center transition-colors z-50 active:scale-95"
         title="Tutup (Esc)"
+        aria-label="Tutup foto"
       >
         <X className="w-5 h-5" />
       </button>

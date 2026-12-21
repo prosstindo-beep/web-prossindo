@@ -77,3 +77,15 @@ export interface ToastMessage {
   message: string;
   type: 'success' | 'error' | 'info';
 }
+
+
+export interface AuditLogEntry {
+  id: number | string;
+  created_at?: string | null;
+  actor_username?: string;
+  actor_role?: string;
+  action: string;
+  target_type?: string;
+  target_id?: string;
+  result?: string;
+}

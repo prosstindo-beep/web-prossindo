@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  AdminAccount, 
+  AdminAccount,
+  AuditLogEntry,
   CurrentUser, 
   Freelancer, 
   Member, 
@@ -20,7 +21,8 @@ import {
   decideMemberLoginRequestApi,
   revokeMemberSessionsApi,
   setMemberStatusApi,
-  fetchAdminsApi, 
+  fetchAdminsApi,
+  fetchAuditLogApi,
   createAdminApi, 
   setAdminStatusApi,
   deleteAdminApi, 
@@ -54,6 +56,7 @@ export default function App() {
   const [admins, setAdmins] = useState<AdminAccount[]>([]);
   const [memberLoginRequests, setMemberLoginRequests] = useState<MemberLoginRequest[]>([]);
   const [waLeads, setWaLeads] = useState<WaLead[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [adminWa, setAdminWa] = useState<string>('');
 
   // Interactive Selection
@@ -62,6 +65,8 @@ export default function App() {
   // Loading States
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
   const [dashboardLoading, setDashboardLoading] = useState<boolean>(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [adminLoginLoading, setAdminLoginLoading] = useState<boolean>(false);
   const [memberLoginLoading, setMemberLoginLoading] = useState<boolean>(false);
 
@@ -104,6 +109,9 @@ export default function App() {
     setAdmins([]);
     setMemberLoginRequests([]);
     setWaLeads([]);
+    setAuditLogs([]);
+    setCatalogError(null);
+    setDashboardError(null);
     setSelectedTalent(null);
     setCurrentView('login');
   }, []);
@@ -112,18 +120,21 @@ export default function App() {
   // setelah sesi member/admin terverifikasi atau login berhasil.
   const loadFreelancers = useCallback(async () => {
     setCatalogLoading(true);
-    const res = await dbProxy.select<Freelancer>('freelancers');
-    if (res.data && Array.isArray(res.data)) {
-      setFreelancers(res.data);
-    } else {
-      setFreelancers([]);
-      if (res.error?.status === 401) {
+    setCatalogError(null);
+    try {
+      const res = await dbProxy.select<Freelancer>('freelancers');
+      if (res.data && Array.isArray(res.data)) {
+        setFreelancers(res.data);
+      } else if (res.error?.status === 401) {
         clearSessionAndRequireLogin();
-      } else if (res.error) {
-        console.warn('Gagal memuat talenta:', res.error.message);
+      } else {
+        setCatalogError('Katalog gagal dimuat. Data kosong ini bukan berarti belum ada talent.');
       }
+    } catch {
+      setCatalogError('Katalog gagal dimuat. Periksa koneksi lalu coba lagi.');
+    } finally {
+      setCatalogLoading(false);
     }
-    setCatalogLoading(false);
   }, [clearSessionAndRequireLogin]);
 
   const loadMemberLoginRequests = useCallback(async () => {
@@ -135,15 +146,17 @@ export default function App() {
   // member; daftar admin dan antrean persetujuan hanya untuk SuperAdmin.
   const loadAdminData = useCallback(async (roleOverride?: CurrentUser['role']) => {
     setDashboardLoading(true);
+    setDashboardError(null);
     try {
       const role = roleOverride || currentUser?.role;
       const isSuperAdmin = role === 'super_admin';
 
-      const [adminList, membersRes, leadsRes, loginRequests] = await Promise.all([
+      const [adminList, membersRes, leadsRes, loginRequests, auditRes] = await Promise.all([
         isSuperAdmin ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
         dbProxy.select<Member>('members'),
         dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
-        isSuperAdmin ? fetchMemberLoginRequestsApi() : Promise.resolve([] as MemberLoginRequest[])
+        isSuperAdmin ? fetchMemberLoginRequestsApi() : Promise.resolve([] as MemberLoginRequest[]),
+        isSuperAdmin ? fetchAuditLogApi() : Promise.resolve({ entries: [] as AuditLogEntry[], error: undefined as string | undefined })
       ]);
 
       if (membersRes.error?.status === 401 || leadsRes.error?.status === 401) {
@@ -153,12 +166,23 @@ export default function App() {
 
       setAdmins(adminList);
       setMemberLoginRequests(loginRequests);
+      setAuditLogs(auditRes.entries);
+      const loadErrors = [
+        membersRes.error ? 'data member' : '',
+        leadsRes.error ? 'lead WhatsApp' : '',
+        auditRes.error ? 'riwayat tindakan' : ''
+      ].filter(Boolean);
+      if (loadErrors.length) {
+        setDashboardError(`Sebagian dashboard gagal dimuat: ${loadErrors.join(', ')}. Angka atau daftar kosong belum tentu berarti data memang kosong.`);
+      }
       if (membersRes.data && Array.isArray(membersRes.data)) {
         setMembers(membersRes.data);
       }
       if (leadsRes.data && Array.isArray(leadsRes.data)) {
         setWaLeads(leadsRes.data);
       }
+    } catch {
+      setDashboardError('Dashboard gagal dimuat. Periksa koneksi lalu coba lagi.');
     } finally {
       setDashboardLoading(false);
     }
@@ -649,6 +673,8 @@ export default function App() {
           <CatalogView
             freelancers={freelancers}
             loading={catalogLoading}
+            error={catalogError}
+            onRetry={loadFreelancers}
             onSelectTalent={(talent) => {
               setSelectedTalent(talent);
               setCurrentView('detail');
@@ -685,6 +711,9 @@ export default function App() {
             waLeads={waLeads}
             adminWa={adminWa}
             loading={dashboardLoading || catalogLoading}
+            loadError={dashboardError || catalogError}
+            auditLogs={auditLogs}
+            onRetryLoad={() => { loadFreelancers(); loadAdminData(); }}
             onSaveFreelancer={handleSaveFreelancer}
             onDeleteFreelancer={handleDeleteFreelancer}
             onCreateAdmin={handleCreateAdmin}

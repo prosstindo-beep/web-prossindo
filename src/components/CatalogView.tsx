@@ -15,6 +15,8 @@ import {
 interface CatalogViewProps {
   freelancers: Freelancer[];
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onSelectTalent: (talent: Freelancer) => void;
   onContactWa: (talent: Freelancer) => void;
 }
@@ -22,6 +24,8 @@ interface CatalogViewProps {
 export const CatalogView: React.FC<CatalogViewProps> = ({
   freelancers,
   loading,
+  error,
+  onRetry,
   onSelectTalent,
   onContactWa
 }) => {
@@ -105,7 +109,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       </div>
 
       {/* Content Grid */}
-      {loading ? (
+      {error && !loading ? (
+        <div className="mx-auto max-w-lg rounded-2xl border border-red-200 bg-red-50 p-6 text-center sm:p-10" role="alert">
+          <h3 className="text-base font-bold text-red-900">Katalog gagal dimuat</h3>
+          <p className="mt-2 text-sm text-red-800">{error}</p>
+          <button type="button" onClick={onRetry} className="mt-5 min-h-11 rounded-lg bg-red-700 px-5 text-sm font-semibold text-white hover:bg-red-800">Coba lagi</button>
+        </div>
+      ) : loading ? (
         <div className="py-20 text-center">
           <div className="w-10 h-10 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
           <p className="text-xs font-semibold text-slate-500">Memuat katalog talenta...</p>

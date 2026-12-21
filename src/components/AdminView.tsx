@@ -1,8 +1,9 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { AdminAccount, CurrentUser, Freelancer, Member, MemberLoginRequest, WaLead } from '../types';
+import { AdminAccount, AuditLogEntry, CurrentUser, Freelancer, Member, MemberLoginRequest, WaLead } from '../types';
 import talentPlaceholder from '../assets/talent-placeholder.svg';
 import { testWaConnectionApi } from '../api';
 import { buildMemberEditUpdate } from '../memberEdit.mjs';
+import { useAccessibleModal } from './accessibleModal';
 import { 
   ShieldCheck, 
   Users, 
@@ -36,6 +37,9 @@ interface AdminViewProps {
   waLeads: WaLead[];
   adminWa: string;
   loading: boolean;
+  loadError?: string | null;
+  auditLogs?: AuditLogEntry[];
+  onRetryLoad?: () => void;
   onSaveFreelancer: (data: {
     id?: number | string;
     name: string;
@@ -77,6 +81,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   waLeads,
   adminWa,
   loading,
+  loadError,
+  auditLogs = [],
+  onRetryLoad,
   onSaveFreelancer,
   onDeleteFreelancer,
   onCreateAdmin,
@@ -154,6 +161,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
     name: string;
   } | null>(null);
   const [deletingConfirm, setDeletingConfirm] = useState(false);
+  const approveModalRef = useAccessibleModal(Boolean(approveConfirmation), () => setApproveConfirmation(null));
+  const editMemberModalRef = useAccessibleModal(Boolean(editingMember), () => setEditingMember(null));
+  const deleteModalRef = useAccessibleModal(Boolean(deleteConfirmation), () => !deletingConfirm && setDeleteConfirmation(null));
 
   const handleExecuteDelete = async () => {
     if (!deleteConfirmation) return;
@@ -464,10 +474,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </section>
 
+      {loadError && !loading && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between" role="alert">
+          <div>
+            <h2 className="text-sm font-bold text-red-900">Dashboard gagal dimuat sebagian</h2>
+            <p className="mt-1 text-sm text-red-800">{loadError}</p>
+          </div>
+          <button type="button" onClick={onRetryLoad} className="min-h-11 shrink-0 rounded-lg bg-red-700 px-5 text-sm font-semibold text-white hover:bg-red-800">Coba lagi</button>
+        </div>
+      )}
+
       {/* Menu cepat dashboard */}
       <nav aria-label="Menu dashboard" className="z-30 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 min-[430px]:grid-cols-3 sm:sticky sm:top-20 sm:flex sm:flex-wrap">
         {isSuperAdmin && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-600 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member</a>}
         <a href="#kelola-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Kelola Member</a>
+        {isSuperAdmin && <a href="#riwayat-tindakan" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Riwayat Tindakan</a>}
         {isSuperAdmin && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-900 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Kelola Admin</a>}
         <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Kelola Talent</a>
         <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Lead WhatsApp</a>
@@ -1316,6 +1337,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
+      {isSuperAdmin && (
+        <section id="riwayat-tindakan" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
+          <h2 className="text-base font-bold text-slate-900">Riwayat Tindakan</h2>
+          <p className="mt-1 text-xs text-slate-500">100 tindakan sensitif terakhir. Data sensitif seperti nomor WhatsApp dan token tidak ditampilkan.</p>
+          {loading ? (
+            <p className="py-8 text-center text-sm text-slate-500" role="status">Memuat riwayat tindakan...</p>
+          ) : auditLogs.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">Belum ada riwayat tindakan tercatat.</p>
+          ) : (
+            <div className="mt-4 max-h-[32rem] divide-y divide-slate-100 overflow-y-auto pr-1">
+              {auditLogs.map((entry) => (
+                <article key={entry.id} className="py-3 text-sm">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <strong className="break-all text-slate-900">{entry.action}</strong>
+                    <time className="text-xs text-slate-500">{entry.created_at ? new Date(entry.created_at).toLocaleString('id-ID') : '-'}</time>
+                  </div>
+                  <p className="mt-1 break-words text-xs leading-relaxed text-slate-600">
+                    {entry.actor_username || 'Sistem'}{entry.actor_role ? ` (${entry.actor_role})` : ''}
+                    {entry.target_type ? ` · ${entry.target_type}` : ''}
+                    {entry.target_id ? ` #${entry.target_id}` : ''}
+                    {entry.result ? ` · ${entry.result}` : ''}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* SECTION 3: RIWAYAT LEAD WHATSAPP */}
       <div id="lead-whatsapp" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
@@ -1468,7 +1518,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Modal Konfirmasi Hapus Data (Aman, Iframe-friendly) */}
       {approveConfirmation && (
-        <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60" role="dialog" aria-modal="true" aria-labelledby="approve-member-title">
+        <div ref={approveModalRef} tabIndex={-1} className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 outline-none" role="dialog" aria-modal="true" aria-labelledby="approve-member-title">
           <div className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7">
             <h3 id="approve-member-title" className="text-base font-bold text-slate-900">Konfirmasi persetujuan login</h3>
             <div className="mt-4 space-y-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
@@ -1490,7 +1540,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {editingMember && (
-        <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60" role="dialog" aria-modal="true" aria-labelledby="edit-member-title">
+        <div ref={editMemberModalRef} tabIndex={-1} className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 outline-none" role="dialog" aria-modal="true" aria-labelledby="edit-member-title">
           <div className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7">
             <h3 id="edit-member-title" className="text-base font-bold text-slate-900">Edit member</h3>
             <div className="mt-4 space-y-4">
@@ -1525,7 +1575,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {deleteConfirmation && (
-        <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60">
+        <div ref={deleteModalRef} tabIndex={-1} className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 outline-none" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title">
           <div 
             className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
             onClick={(e) => e.stopPropagation()}
@@ -1536,7 +1586,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <AlertCircle className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-slate-900 text-base">
+                  <h3 id="delete-confirm-title" className="font-extrabold text-slate-900 text-base">
                     Konfirmasi Hapus Data
                   </h3>
                   <p className="text-[11px] text-slate-500 capitalize">

@@ -1062,6 +1062,35 @@ app.get('/api/admin/list', sensitiveLimiter, async (req, res) => {
   }
 });
 
+// Riwayat Tindakan hanya SuperAdmin dan hanya field ringkas yang aman.
+export function sanitizeAuditLogRow(row = {}) {
+  const clean = (value, max = 100) => String(value || '').slice(0, max);
+  return {
+    id: row.id,
+    created_at: row.created_at || null,
+    actor_username: clean(row.actor_username),
+    actor_role: clean(row.actor_role, 30),
+    action: clean(row.action),
+    target_type: clean(row.target_type),
+    target_id: clean(row.target_id),
+    result: clean(row.result, 30) || 'success'
+  };
+}
+
+app.get('/api/admin/audit-log', sensitiveLimiter, async (req, res) => {
+  const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+  if (!adminAuth) return;
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Riwayat tindakan belum dapat dimuat.' });
+  const { data, error } = await sb
+    .from('security_audit_log')
+    .select('id, created_at, actor_username, actor_role, action, target_type, target_id, result')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) return res.status(503).json({ success: false, message: 'Riwayat tindakan belum dapat dimuat.' });
+  return res.json({ success: true, entries: (data || []).map(sanitizeAuditLogRow) });
+});
+
 // Hanya SuperAdmin dapat menambah admin biasa. Email opsional dan tidak ada
 // sinkronisasi Supabase Auth; login admin memakai username + bcrypt.
 app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {

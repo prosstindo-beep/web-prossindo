@@ -10,7 +10,7 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ADMIN_SESSION_SECRET;
 
-const { default: app, canPerformAdminUpdate, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+const { default: app, canPerformAdminUpdate, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
 let server;
 let baseUrl;
 
@@ -139,4 +139,28 @@ test('hapus member memakai id unik, bukan username', async () => {
   assert.match(app, /dbProxy\.delete\('members', \{ id \}\)/);
   assert.doesNotMatch(app, /dbProxy\.delete\('members', \{ username \}\)/);
   assert.match(adminView, /type: 'member', id: m\.id/);
+});
+
+
+test('riwayat tindakan aman dan modal/error memiliki guard', async () => {
+  const clean = sanitizeAuditLogRow({
+    id: 1, created_at: '2026-12-22T00:00:00Z', actor_username: 'admin',
+    actor_role: 'super_admin', action: 'admin_config.wa.update',
+    target_type: 'admin_config', target_id: '1', result: 'success',
+    ip_address: '203.0.113.1', user_agent: 'rahasia', wa_number: '628123'
+  });
+  assert.deepEqual(Object.keys(clean).sort(), [
+    'action', 'actor_role', 'actor_username', 'created_at', 'id',
+    'result', 'target_id', 'target_type'
+  ]);
+  const anon = await fetch(`${baseUrl}/api/admin/audit-log`);
+  assert.equal(anon.status, 401);
+
+  const modal = await readFile(new URL('../src/components/accessibleModal.ts', import.meta.url), 'utf8');
+  assert.match(modal, /event\.key === 'Escape'/);
+  assert.match(modal, /event\.key !== 'Tab'/);
+  assert.match(modal, /previouslyFocused\?\.focus\(\)/);
+  const catalog = await readFile(new URL('../src/components/CatalogView.tsx', import.meta.url), 'utf8');
+  assert.match(catalog, /Katalog gagal dimuat/);
+  assert.match(catalog, /Coba lagi/);
 });

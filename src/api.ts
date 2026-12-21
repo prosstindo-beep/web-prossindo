@@ -1,4 +1,4 @@
-import { AdminAccount, AdminRole, AdminSession, Member, MemberLoginRequest } from './types';
+import { AdminAccount, AdminRole, AdminSession, AuditLogEntry, Member, MemberLoginRequest } from './types';
 
 export function getApiBaseUrl(): string {
   if (typeof window !== 'undefined') {
@@ -521,6 +521,26 @@ export async function fetchAdminsApi(): Promise<AdminAccount[]> {
   } catch (err) {
     console.error('[ADMIN LIST] Error memuat daftar admin dari server:', err);
     return [];
+  }
+}
+
+export async function fetchAuditLogApi(): Promise<{
+  entries: AuditLogEntry[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/audit-log`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { 'Accept': 'application/json', ...getAuthHeaders() }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success && Array.isArray(data.entries)) {
+      return { entries: data.entries };
+    }
+    return { entries: [], error: data.message || 'Riwayat tindakan gagal dimuat.' };
+  } catch {
+    return { entries: [], error: 'Riwayat tindakan gagal dimuat. Periksa koneksi lalu coba lagi.' };
   }
 }
 
