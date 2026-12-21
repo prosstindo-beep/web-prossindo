@@ -165,7 +165,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
 
   if (!isOpen || !talent) return null;
 
-  const cleanWa = adminWa.replace(/[^0-9]/g, '') || '6285111029242';
+  const cleanWa = adminWa.replace(/[^0-9]/g, '');
 
   const handleSendWa = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -283,7 +283,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || cleanWa.length < 8}
               className="w-full py-3.5 px-6 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white font-bold text-sm shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
             >
               {submitting ? (
@@ -369,7 +369,7 @@ export const EditWaModal: React.FC<EditWaModalProps> = ({
               required
               value={waNumber}
               onChange={(e) => setWaNumber(e.target.value)}
-              placeholder="6285111029242"
+              placeholder="628xxxxxxxxxx"
               className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm font-mono"
             />
             <p className="text-[11px] text-slate-400 mt-1">

@@ -29,7 +29,6 @@ import {
   verifyAuthApi,
   clearAdminSession,
   clearMemberSession,
-  getMemberSessionToken
 } from './api';
 import { ToastContainer } from './components/Toast';
 import { Navbar } from './components/Navbar';
@@ -55,7 +54,7 @@ export default function App() {
   const [admins, setAdmins] = useState<AdminAccount[]>([]);
   const [memberLoginRequests, setMemberLoginRequests] = useState<MemberLoginRequest[]>([]);
   const [waLeads, setWaLeads] = useState<WaLead[]>([]);
-  const [adminWa, setAdminWa] = useState<string>('6285111029242');
+  const [adminWa, setAdminWa] = useState<string>('');
 
   // Interactive Selection
   const [selectedTalent, setSelectedTalent] = useState<Freelancer | null>(null);
@@ -168,10 +167,6 @@ export default function App() {
   // Initial Load: WhatsApp config dan pemulihan sesi.
   // Katalog sengaja tidak dimuat sebelum sesi sah terverifikasi.
   useEffect(() => {
-    getWaConfig().then((num) => {
-      if (num) setAdminWa(num);
-    });
-
     const restoreSession = async () => {
       try {
         // Cookie HttpOnly adalah sumber sesi utama. localStorage hanya
@@ -191,36 +186,10 @@ export default function App() {
           setCurrentUser(restoredUser);
           localStorage.setItem('currentUser', JSON.stringify(restoredUser));
           setCurrentView(restoredUser.role === 'member' ? 'catalog' : 'admin');
+          getWaConfig().then((num) => { if (num) setAdminWa(num); });
           await loadFreelancers();
           if (restoredUser.role !== 'member') loadAdminData(restoredUser.role);
           return;
-        }
-
-        // Kompatibilitas transisi: token lama hanya dipakai sekali untuk
-        // verifikasi server, lalu dibersihkan. Kegagalan tidak memanggil
-        // logout/revoke karena cookie sah mungkin baru saja dibuat.
-        const legacyToken = getMemberSessionToken() ||
-          (() => { try { const raw=localStorage.getItem('supabase_admin_session'); const parsed=raw?JSON.parse(raw):null; return parsed?.access_token || parsed?.token || ''; } catch { return ''; } })();
-        if (legacyToken) {
-          const legacyVerify = await verifyAuthApi(legacyToken);
-          if (legacyVerify.authenticated && legacyVerify.user &&
-              ['super_admin','admin','member'].includes(String(legacyVerify.role))) {
-            const serverUser = legacyVerify.user;
-            const restoredUser: CurrentUser = {
-              role: legacyVerify.role as CurrentUser['role'],
-              email: serverUser.email || '',
-              username: serverUser.username || '',
-              name: serverUser.name || serverUser.username || 'Pengguna'
-            };
-            clearAdminSession();
-            clearMemberSession();
-            setCurrentUser(restoredUser);
-            localStorage.setItem('currentUser', JSON.stringify(restoredUser));
-            setCurrentView(restoredUser.role === 'member' ? 'catalog' : 'admin');
-            await loadFreelancers();
-            if (restoredUser.role !== 'member') loadAdminData(restoredUser.role);
-            return;
-          }
         }
 
         clearAdminSession();
@@ -261,6 +230,7 @@ export default function App() {
       setCurrentUser(userObj);
       localStorage.setItem('currentUser', JSON.stringify(userObj));
       setCurrentView('catalog');
+      getWaConfig().then((num) => { if (num) setAdminWa(num); });
       addToast(`Selamat datang, ${userObj.name}!`, 'success');
       await loadFreelancers();
     }
@@ -296,6 +266,7 @@ export default function App() {
 
       setIsAdminModalOpen(false);
       setCurrentView('admin');
+      getWaConfig().then((num) => { if (num) setAdminWa(num); });
       addToast(
         user.role === 'super_admin'
           ? 'Autentikasi SuperAdmin berhasil. Selamat bekerja!'
@@ -496,6 +467,22 @@ export default function App() {
       return true;
     }
     addToast(`Gagal menambah member: ${res.error?.message}`, 'error');
+    return false;
+  };
+
+  const handleUpdateMember = async (
+    id: number | string,
+    data: Record<string, unknown>
+  ): Promise<boolean> => {
+    const res = await dbProxy.update('members', data, { id });
+    if (res.data && !res.error) {
+      addToast('Data member berhasil diubah.', 'success');
+      const membersRes = await dbProxy.select<Member>('members');
+      if (membersRes.data && Array.isArray(membersRes.data)) setMembers(membersRes.data);
+      await loadMemberLoginRequests();
+      return true;
+    }
+    addToast(`Gagal mengubah member: ${res.error?.message || 'data tidak dapat diperbarui.'}`, 'error');
     return false;
   };
 
@@ -704,6 +691,7 @@ export default function App() {
             onDecideMemberLoginRequest={handleDecideMemberLoginRequest}
             onRefreshMemberLoginRequests={loadMemberLoginRequests}
             onCreateMember={handleCreateMember}
+            onUpdateMember={handleUpdateMember}
             onSetMemberStatus={handleSetMemberStatus}
             onRevokeMemberSessions={handleRevokeMemberSessions}
             onDeleteMember={handleDeleteMember}

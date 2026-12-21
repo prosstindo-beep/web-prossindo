@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { buildMemberEditUpdate } from '../src/memberEdit.mjs';
 
 // Mode Vercel mencegah server.js membuka port tetap saat diimpor untuk test.
 process.env.VERCEL = '1';
@@ -101,4 +102,32 @@ test('keepalive gagal tertutup tanpa Supabase dan cron valid', async () => {
   assert.equal(isKeepaliveCooldownActive(1000, 1000 + KEEPALIVE_COOLDOWN_MS - 1), true);
   assert.equal(isKeepaliveCooldownActive(1000, 1000 + KEEPALIVE_COOLDOWN_MS), false);
   assert.equal(isKeepaliveCooldownActive(0, Date.now()), false);
+});
+
+
+test('nomor WA dan bearer lama tidak dapat diakses anonim', async () => {
+  const wa = await fetch(`${baseUrl}/api/config/wa`);
+  assert.equal(wa.status, 401);
+  const bearer = await fetch(`${baseUrl}/api/db/freelancers`, {
+    headers: { authorization: 'Bearer token-lama' }
+  });
+  assert.equal(bearer.status, 401);
+  const source = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /req\.headers\.authorization/);
+  assert.doesNotMatch(source, /activeAdminSessions/);
+});
+
+
+test('edit member menghormati D-010 dan menandai perubahan identitas', () => {
+  const current = { name: 'Member Uji', username: 'member-uji', email: 'lama@example.com' };
+  assert.deepEqual(
+    buildMemberEditUpdate('admin', current, { name: 'Nama Baru', username: 'diubah', email: 'baru@example.com' }),
+    { update: { name: 'Nama Baru' }, identityChanged: false }
+  );
+  assert.deepEqual(
+    buildMemberEditUpdate('super_admin', current, { name: 'Member Uji', username: 'member-baru', email: '' }),
+    { update: { username: 'member-baru', email: null }, identityChanged: true }
+  );
+  assert.match(buildMemberEditUpdate('super_admin', current, { name: 'Member Uji', username: 'x', email: '' }).error, /Username/);
+  assert.match(buildMemberEditUpdate('super_admin', current, { name: 'Member Uji', username: 'member-uji', email: 'salah' }).error, /email/);
 });

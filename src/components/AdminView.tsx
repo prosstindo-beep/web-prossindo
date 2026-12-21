@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { AdminAccount, CurrentUser, Freelancer, Member, MemberLoginRequest, WaLead } from '../types';
 import talentPlaceholder from '../assets/talent-placeholder.svg';
 import { testWaConnectionApi } from '../api';
+import { buildMemberEditUpdate } from '../memberEdit.mjs';
 import { 
   ShieldCheck, 
   Users, 
@@ -57,6 +58,7 @@ interface AdminViewProps {
   onDecideMemberLoginRequest: (id: string, decision: 'approve' | 'reject') => Promise<boolean>;
   onRefreshMemberLoginRequests: () => Promise<void>;
   onCreateMember: (username: string, name: string, email?: string) => Promise<boolean>;
+  onUpdateMember: (id: number | string, data: Record<string, unknown>) => Promise<boolean>;
   onSetMemberStatus: (id: number | string, isActive: boolean) => Promise<boolean>;
   onRevokeMemberSessions: (id: number | string) => Promise<boolean>;
   onDeleteMember: (username: string) => Promise<boolean>;
@@ -84,6 +86,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onDecideMemberLoginRequest,
   onRefreshMemberLoginRequests,
   onCreateMember,
+  onUpdateMember,
   onSetMemberStatus,
   onRevokeMemberSessions,
   onDeleteMember,
@@ -123,6 +126,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [changingCredentials, setChangingCredentials] = useState(false);
   const [decidingRequestId, setDecidingRequestId] = useState<string | null>(null);
+  const [approveConfirmation, setApproveConfirmation] = useState<MemberLoginRequest | null>(null);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [editMemberName, setEditMemberName] = useState('');
+  const [editMemberUsername, setEditMemberUsername] = useState('');
+  const [editMemberEmail, setEditMemberEmail] = useState('');
+  const [memberEditConfirmIdentity, setMemberEditConfirmIdentity] = useState(false);
+  const [savingMemberEdit, setSavingMemberEdit] = useState(false);
 
   const isSuperAdmin = currentUser.role === 'super_admin';
 
@@ -167,7 +177,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   // Clean WA for link
-  const cleanWa = adminWa.replace(/[^0-9]/g, '') || '6285111029242';
+  const cleanWa = adminWa.replace(/[^0-9]/g, '');
 
   // Batasan format dan ukuran upload gambar (Audit Keamanan)
   const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -331,6 +341,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const openEditMember = (member: Member) => {
+    setEditingMember(member);
+    setEditMemberName(member.name || '');
+    setEditMemberUsername(member.username || '');
+    setEditMemberEmail(member.email || '');
+    setMemberEditConfirmIdentity(false);
+  };
+
+  const handleSaveMemberEdit = async () => {
+    if (!editingMember || editingMember.id === undefined) return;
+    const result = buildMemberEditUpdate(currentUser.role, editingMember, {
+      name: editMemberName,
+      username: editMemberUsername,
+      email: editMemberEmail
+    });
+    if (result.error || !result.update) {
+      onShowToast?.(result.error || 'Data member tidak valid.', 'error');
+      return;
+    }
+    if (result.identityChanged && !memberEditConfirmIdentity) {
+      setMemberEditConfirmIdentity(true);
+      return;
+    }
+    setSavingMemberEdit(true);
+    const ok = await onUpdateMember(editingMember.id, result.update);
+    setSavingMemberEdit(false);
+    if (ok) setEditingMember(null);
+  };
+
   const handleCreateMemberSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMemberUsername.trim()) return;
@@ -380,8 +419,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleDecideRequest = async (id: string, decision: 'approve' | 'reject') => {
     setDecidingRequestId(id);
-    await onDecideMemberLoginRequest(id, decision);
-    setDecidingRequestId(null);
+    try {
+      return await onDecideMemberLoginRequest(id, decision);
+    } finally {
+      setDecidingRequestId(null);
+    }
   };
 
   const handleRefreshLeadsClick = async () => {
@@ -532,7 +574,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <button
                       type="button"
                       disabled={decidingRequestId === request.id}
-                      onClick={() => handleDecideRequest(request.id, 'approve')}
+                      onClick={() => setApproveConfirmation(request)}
                       className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                     >
                       {decidingRequestId === request.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
@@ -1226,6 +1268,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <>
                           <button
                             type="button"
+                            onClick={() => openEditMember(m)}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => onSetMemberStatus(m.id!, !isActive)}
                             className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700"
                           >
@@ -1417,6 +1467,63 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* Modal Konfirmasi Hapus Data (Aman, Iframe-friendly) */}
+      {approveConfirmation && (
+        <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60" role="dialog" aria-modal="true" aria-labelledby="approve-member-title">
+          <div className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7">
+            <h3 id="approve-member-title" className="text-base font-bold text-slate-900">Konfirmasi persetujuan login</h3>
+            <div className="mt-4 space-y-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+              <p>Nama: <strong className="text-slate-900">{approveConfirmation.name}</strong></p>
+              <p>Username: <strong className="text-slate-900">@{approveConfirmation.username}</strong></p>
+              <p>Kode pencocokan: <strong className="tracking-[0.18em] text-slate-900">{approveConfirmation.matching_code.slice(0, 3)} {approveConfirmation.matching_code.slice(3)}</strong></p>
+            </div>
+            <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900">
+              Kode hanya mencocokkan permintaan, bukan bukti identitas. Setujui hanya bila Anda mengenali peminta lewat jalur yang dikenal dan ia menyebutkan kode ini lebih dulu.
+            </p>
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" disabled={decidingRequestId === approveConfirmation.id} onClick={() => setApproveConfirmation(null)} className="min-h-11 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 disabled:opacity-50">Batal</button>
+              <button type="button" disabled={decidingRequestId === approveConfirmation.id} onClick={async () => { const id = approveConfirmation.id; const ok = await handleDecideRequest(id, 'approve'); if (ok) setApproveConfirmation(null); }} className="min-h-11 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
+                {decidingRequestId === approveConfirmation.id ? 'Menyetujui...' : 'Ya, saya kenali peminta'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingMember && (
+        <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60" role="dialog" aria-modal="true" aria-labelledby="edit-member-title">
+          <div className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7">
+            <h3 id="edit-member-title" className="text-base font-bold text-slate-900">Edit member</h3>
+            <div className="mt-4 space-y-4">
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Nama member</span>
+                <input value={editMemberName} onChange={(e) => { setEditMemberName(e.target.value); setMemberEditConfirmIdentity(false); }} className="min-h-11 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600" />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Username</span>
+                <input value={editMemberUsername} disabled={!isSuperAdmin} onChange={(e) => { setEditMemberUsername(e.target.value); setMemberEditConfirmIdentity(false); }} className="min-h-11 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-500" />
+                {!isSuperAdmin && <span className="mt-1 block text-xs text-slate-500">Terkunci: hanya SuperAdmin yang dapat mengubah username.</span>}
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Email (opsional)</span>
+                <input type="email" value={editMemberEmail} disabled={!isSuperAdmin} onChange={(e) => { setEditMemberEmail(e.target.value); setMemberEditConfirmIdentity(false); }} className="min-h-11 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-500" />
+                {!isSuperAdmin && <span className="mt-1 block text-xs text-slate-500">Terkunci: hanya SuperAdmin yang dapat mengubah email.</span>}
+              </label>
+              {memberEditConfirmIdentity && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900">
+                  Username/email akan berubah. Sesi member yang sedang aktif akan dicabut dan member harus meminta persetujuan login lagi dengan username terbaru. Tekan tombol konfirmasi untuk melanjutkan.
+                </p>
+              )}
+            </div>
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" disabled={savingMemberEdit} onClick={() => setEditingMember(null)} className="min-h-11 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 disabled:opacity-50">Batal</button>
+              <button type="button" disabled={savingMemberEdit} onClick={handleSaveMemberEdit} className="min-h-11 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
+                {savingMemberEdit ? 'Menyimpan...' : memberEditConfirmIdentity ? 'Ya, ubah dan cabut sesi' : 'Simpan perubahan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {deleteConfirmation && (
         <div className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60">
           <div 

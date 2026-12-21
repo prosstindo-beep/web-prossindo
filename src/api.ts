@@ -44,53 +44,6 @@ const API_BASE = getApiBaseUrl();
 // TOKEN & AUTH HEADERS HELPER
 // ==========================================
 
-function readStoredSessionToken(key: string): string {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return '';
-  }
-
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return '';
-
-    const trimmedRaw = raw.trim();
-    if (
-      (trimmedRaw.startsWith('ey') || trimmedRaw.length >= 20 || trimmedRaw.includes('.')) &&
-      !trimmedRaw.startsWith('{') &&
-      !trimmedRaw.startsWith('[')
-    ) {
-      return trimmedRaw;
-    }
-
-    const parsed = JSON.parse(trimmedRaw);
-    if (typeof parsed === 'string' && parsed.trim()) {
-      return parsed.trim();
-    }
-    if (parsed && typeof parsed === 'object') {
-      const token =
-        parsed.access_token ||
-        parsed.token ||
-        parsed.session?.access_token ||
-        parsed.session?.token ||
-        parsed.user?.token ||
-        parsed.user?.access_token;
-      if (token && typeof token === 'string' && token.trim()) {
-        return token.trim();
-      }
-    }
-  } catch (e) {}
-
-  return '';
-}
-
-export function getAdminSessionToken(): string {
-  return readStoredSessionToken('supabase_admin_session') || readStoredSessionToken('admin_token');
-}
-
-export function getMemberSessionToken(): string {
-  return readStoredSessionToken('prossindo_member_session');
-}
-
 export function clearAdminSession(): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   localStorage.removeItem('supabase_admin_session');
@@ -105,38 +58,6 @@ export function clearMemberSession(): void {
   localStorage.removeItem('prossindo_member_session');
 }
 
-export function getAuthToken(): string {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return '';
-  }
-
-  const adminToken = getAdminSessionToken();
-  if (adminToken) return adminToken;
-
-  const memberToken = getMemberSessionToken();
-  if (memberToken) return memberToken;
-
-  // Kompatibilitas sesi lama yang menyimpan token di currentUser.
-  try {
-    const userRaw = localStorage.getItem('currentUser');
-    if (userRaw) {
-      const parsedUser = JSON.parse(userRaw);
-      if (parsedUser && typeof parsedUser === 'object') {
-        const token = parsedUser.access_token || parsedUser.token || parsedUser.sessionToken;
-        if (token && typeof token === 'string' && token.trim()) return token.trim();
-      }
-    }
-  } catch (e) {}
-
-  const fallbackKeys = ['token', 'access_token', 'auth_token'];
-  for (const key of fallbackKeys) {
-    const token = readStoredSessionToken(key);
-    if (token) return token;
-  }
-
-  return '';
-}
-
 export function getAuthHeaders(): Record<string, string> {
   return {};
 }
@@ -149,21 +70,18 @@ export async function logoutApi(): Promise<void> {
 // TOKEN VERIFICATION API (SESSION RESTORE)
 // ==========================================
 
-export async function verifyAuthApi(customToken?: string): Promise<{
+export async function verifyAuthApi(): Promise<{
   authenticated: boolean;
   role?: string;
   user?: any;
   message?: string;
 }> {
-  const token = customToken || '';
-
   try {
     const res = await fetch(`${API_BASE}/api/auth/verify`, {
       method: 'POST',
         credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? {'Authorization': `Bearer ${token}`} : {})
       },
       body: JSON.stringify({})
     });
@@ -381,7 +299,7 @@ export async function getWaConfig(): Promise<string> {
   } catch (err) {
     console.error('[CONFIG WA] Gagal memuat nomor WhatsApp dari backend:', err);
   }
-  return '6285111029242';
+  return '';
 }
 
 export async function testWaConnectionApi(): Promise<{ success: boolean; wa_number: string }> {
@@ -396,12 +314,12 @@ export async function testWaConnectionApi(): Promise<{ success: boolean; wa_numb
     });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
-      return { success: true, wa_number: data.wa_number || '6285111029242' };
+      return { success: true, wa_number: data.wa_number || '' };
     }
   } catch (err) {
     console.error('[CONFIG WA] Gagal tes koneksi WhatsApp:', err);
   }
-  return { success: false, wa_number: '6285111029242' };
+  return { success: false, wa_number: '' };
 }
 
 export async function saveWaConfig(waNumber: string): Promise<boolean> {

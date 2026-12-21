@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import rateLimit from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { createClient } from '@supabase/supabase-js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -36,7 +36,7 @@ app.use((req, res, next) => {
     res.header('Vary', 'Origin');
   }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
   res.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
   res.header('X-Content-Type-Options', 'nosniff');
   res.header('X-Frame-Options', 'DENY');
@@ -92,7 +92,7 @@ function memberLoginRequestRateLimitKey(req) {
   const username = typeof req.body?.username === 'string'
     ? req.body.username.trim().toLowerCase()
     : '';
-  const ip = String(req.ip || 'unknown-ip');
+  const ip = ipKeyGenerator(req.ip || 'unknown-ip');
   return crypto.createHash('sha256').update(`${ip}:${username || 'invalid-username'}`).digest('hex');
 }
 
@@ -100,7 +100,7 @@ function memberLoginStatusRateLimitKey(req) {
   const token = typeof req.body?.request_token === 'string'
     ? req.body.request_token.trim()
     : '';
-  const ip = String(req.ip || 'unknown-ip');
+  const ip = ipKeyGenerator(req.ip || 'unknown-ip');
   return crypto.createHash('sha256').update(`${ip}:${token || 'invalid-token'}`).digest('hex');
 }
 
@@ -483,8 +483,6 @@ async function processFreelancerImagesForStorage(images, sb) {
   return finalUrls;
 }
 
-// Server-side state (Map global) untuk melacak token sesi admin yang sah
-const activeAdminSessions = new Map();
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
 const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET || '';
 
@@ -647,10 +645,6 @@ function generateSessionToken(adminData) {
   };
   const token = signSessionToken(payload, config.purpose);
 
-  activeAdminSessions.set(token, {
-    user: { ...adminData, role: adminData.role },
-    expiresAt: payload.exp
-  });
   return token;
 }
 
@@ -675,7 +669,6 @@ function verifyServerSessionToken(token) {
     role: payload.role,
     session_version: Number(payload.session_version || 1)
   };
-  activeAdminSessions.set(clean, { user, expiresAt: payload.exp });
   return user;
 }
 
@@ -780,45 +773,8 @@ async function verifyAnyAuth(req) {
 }
 
 function extractAuthToken(req) {
-  // 1. Dari Header Authorization
-  const authHeader = req.headers.authorization || req.headers.Authorization;
-  if (authHeader && typeof authHeader === 'string') {
-    const trimmed = authHeader.trim();
-    if (/^bearer\s+/i.test(trimmed)) {
-      return trimmed.replace(/^bearer\s+/i, '').trim();
-    }
-    if (trimmed.length > 0) {
-      return trimmed;
-    }
-  }
-
-  // 2. Dari Custom Header
-  const customHeaders = [
-    req.headers['x-admin-token'],
-    req.headers['x-access-token'],
-    req.headers['x-auth-token'],
-    req.headers['token']
-  ];
-  for (const h of customHeaders) {
-    if (h && typeof h === 'string' && h.trim()) {
-      return h.trim();
-    }
-  }
-
   const cookies = parseCookies(req);
-  if (cookies.prossindo_admin_session) return cookies.prossindo_admin_session;
-  if (cookies.prossindo_member_session) return cookies.prossindo_member_session;
-  // 3. Dari Request Body
-  if (req.body && typeof req.body === 'object') {
-    if (req.body.token && typeof req.body.token === 'string' && req.body.token.trim()) {
-      return req.body.token.trim();
-    }
-    if (req.body.accessToken && typeof req.body.accessToken === 'string' && req.body.accessToken.trim()) {
-      return req.body.accessToken.trim();
-    }
-  }
-
-  return null;
+  return cookies.prossindo_admin_session || cookies.prossindo_member_session || null;
 }
 
 const extractAdminToken = extractAuthToken;
@@ -909,7 +865,7 @@ async function requireAdminAuth(req, res, { superOnly = false } = {}) {
 }
 
 app.use((req,res,next)=>{
-  if (['POST','PUT','DELETE','PATCH'].includes(req.method) && req.path.startsWith('/api/') && req.headers.cookie && !req.headers.authorization) {
+  if (['POST','PUT','DELETE','PATCH'].includes(req.method) && req.path.startsWith('/api/') && req.headers.cookie) {
     const origin=req.headers.origin;
     if (origin && !(ALLOWED_ORIGINS.has(origin) || origin === `${req.protocol}://${req.headers.host}`)) return res.status(403).json({success:false,message:'Origin tidak diizinkan.'});
   }
@@ -971,19 +927,19 @@ app.get('/api/config', (req, res) => {
   res.json({
     status: 'connected',
     isolated: true,
-    supabaseConfigured: Boolean(supabaseUrl),
-    inMemoryActive: !Boolean(supabaseUrl)
   });
 });
 
 // Mengambil konfigurasi WhatsApp langsung dari tabel admin_config Supabase
-app.get('/api/config/wa', async (req, res) => {
+app.get('/api/config/wa', sensitiveLimiter, async (req, res) => {
+  const auth = await verifyAnyAuth(req);
+  if (!auth) return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi aktif diperlukan.' });
   try {
     const cfg = await getAppConfigFromDb();
-    res.json({ wa_number: cfg.wa_number || '6285111029242' });
+    res.json({ wa_number: cfg.wa_number || '' });
   } catch (err) {
     console.error('Error fetching WA config from Supabase:', err.message || err);
-    res.json({ wa_number: '6285111029242' });
+    res.status(503).json({ success: false, message: 'Nomor WhatsApp belum dapat dimuat.' });
   }
 });
 
@@ -1009,7 +965,7 @@ app.post('/api/config/wa', mutationLimiter, async (req, res) => {
 
   try {
     await saveAppConfigToDb(clean);
-    console.log(`[CONFIG] Nomor WhatsApp berhasil diperbarui ke tabel admin_config: ${clean}`);
+    await auditLog(req, {...adminAuth.user, role: adminAuth.role}, 'admin_config.wa.update', 'admin_config', 1);
     res.json({ success: true, wa_number: clean });
   } catch (err) {
     console.error('Error saat menyimpan nomor WhatsApp ke tabel admin_config:', err.message || err);
@@ -2182,11 +2138,6 @@ app.delete('/api/admin/:id', mutationLimiter, async (req, res) => {
       return res.status(500).json({ success: false, message: 'Gagal menghapus admin.' });
     }
 
-    for (const [token, session] of activeAdminSessions.entries()) {
-      if (String(session.user?.id) === String(targetAdmin.id)) {
-        activeAdminSessions.delete(token);
-      }
-    }
 
     return res.json({ success: true, message: 'Admin berhasil dihapus dan sesinya dicabut.' });
   } catch (err) {
