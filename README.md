@@ -1,20 +1,84 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Web PROSS INDO
 
-# Run and deploy your AI Studio app
+Katalog talent privat untuk member, dengan persetujuan login oleh SuperAdmin.
+Production: <https://prossindo.vercel.app>
 
-This contains everything you need to run your app locally.
+## Stack
 
-View your app in AI Studio: https://ai.studio/apps/325887fe-bbc7-495a-b1ed-14f12ebd0a21
+- React, TypeScript, Vite, Tailwind CSS
+- Express API di `server.js`, dijalankan Vercel melalui `api/index.js`
+- Supabase PostgreSQL dan Storage privat
+- Vercel untuk hosting dan cron keepalive harian
 
-## Run Locally
+## Menjalankan lokal
 
-**Prerequisites:**  Node.js
+Prasyarat: Node.js 22 dan npm.
 
+```bash
+npm ci
+cp .env.example .env.local
+npm run dev
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Isi `.env.local` hanya di mesin sendiri. Jangan commit file itu dan jangan
+menaruh nilai secret di chat, kode, issue, atau dokumentasi.
+
+Nama environment variable:
+
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_ANON_KEY` atau `SUPABASE_KEY` bila konfigurasi lama memerlukannya
+- `ADMIN_SESSION_SECRET` — acak, minimal 32 karakter
+- `ALLOWED_ORIGINS` — opsional, origin tambahan dipisah koma
+- `VITE_API_BASE_URL` — opsional; kosong untuk API satu domain
+
+Tanpa Supabase/secret yang sah, autentikasi gagal tertutup. Itu disengaja.
+
+## Pemeriksaan sebelum rilis
+
+```bash
+npm run check
+git diff --check
+```
+
+`npm run check` menjalankan pemeriksaan sintaks server, typecheck, test Node
+bawaan, dan build production. Test tidak memakai secret production.
+
+## Deploy
+
+1. Pastikan QA dan Security/Audit lulus.
+2. Backup database dan daftar objek Storage sebelum migrasi/perubahan berisiko.
+3. Commit dan push branch yang disetujui; Vercel membangun deployment.
+4. Periksa `/api/health`, `/api/keepalive`, login SuperAdmin, admin biasa,
+   member, katalog anonim `401`, dan menu sesuai peran.
+5. Catat commit production dan hasil uji.
+
+Jangan menjalankan SQL production dari README ini. Migrasi ada di
+`supabase/migrations/` dan harus direview serta dibackup dulu.
+
+## Rollback
+
+1. Di Vercel, promosikan kembali deployment production sebelumnya yang sehat,
+   atau revert commit bermasalah lalu deploy ulang.
+2. Bila migrasi database ikut berubah, jangan asal menjalankan SQL balik.
+   Nilai apakah kode lama kompatibel; bila tidak, pulihkan dari backup yang
+   sudah diverifikasi dengan persetujuan pemilik.
+3. Uji health, login, katalog, dan persetujuan member setelah rollback.
+4. Bila secret diduga bocor, rotasi secret dan cabut sesi; rollback kode saja
+   tidak cukup.
+
+## Backup
+
+- Ekspor tabel `admins`, `admin_config`, `members`, `freelancers`, `wa_leads`,
+  `member_login_requests`, dan `security_audit_log`.
+- Simpan daftar serta salinan objek bucket privat `freelancer-images`.
+- Simpan backup di tempat privat terpisah dari repo.
+- Uji restore berkala di proyek uji; file backup yang belum pernah dipulihkan
+  belum membuktikan pemulihan berhasil.
+
+## Keepalive
+
+Vercel Cron dan GitHub Actions memanggil `/api/keepalive` pada jam berbeda.
+Endpoint melakukan query ringan dan gagal `503` bila database tidak terhubung.
+Ini mengurangi risiko pause Supabase Free, tetapi bukan jaminan; hanya paket
+berbayar yang tidak pause karena aktivitas rendah.

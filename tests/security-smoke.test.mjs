@@ -192,3 +192,27 @@ test('dashboard, lead, dan pending login memiliki guard UX', async () => {
   assert.doesNotMatch(login, /sessionStorage\.setItem\([^)]*requestToken/);
   assert.match(login, /token permintaan tidak disimpan/);
 });
+
+
+test('dokumentasi, meta privat, lazy dashboard, dan kartu semantik', async () => {
+  const contract = await readFile(new URL('../../API_CONTRACT.md', import.meta.url), 'utf8');
+  assert.match(contract, /D-008/);
+  assert.match(contract, /D-010/);
+  assert.match(contract, /signed URL 1 jam/);
+  assert.match(contract, /audit-log/);
+  assert.match(contract, /keepalive/);
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  assert.match(readme, /npm run check/);
+  assert.match(readme, /Rollback/);
+  assert.match(readme, /Backup/);
+  assert.doesNotMatch(readme, /GEMINI_API_KEY/);
+  const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(index, /noindex, nofollow/);
+  assert.match(index, /favicon\.svg/);
+  const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /React\.lazy/);
+  assert.match(app, /Memuat dashboard/);
+  const catalog = await readFile(new URL('../src/components/CatalogView.tsx', import.meta.url), 'utf8');
+  assert.match(catalog, /<article/);
+  assert.match(catalog, /focus-visible:outline-blue-700/);
+});

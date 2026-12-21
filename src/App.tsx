@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { 
   AdminAccount,
   AuditLogEntry,
@@ -37,7 +37,7 @@ import { Navbar } from './components/Navbar';
 import { LoginView } from './components/LoginView';
 import { CatalogView } from './components/CatalogView';
 import { DetailView } from './components/DetailView';
-import { AdminView } from './components/AdminView';
+const AdminView = React.lazy(() => import('./components/AdminView').then((module) => ({ default: module.AdminView })));
 import { 
   AdminLoginModal, 
   ContactWaModal, 
@@ -700,6 +700,7 @@ export default function App() {
         )}
 
         {currentView === 'admin' && currentUser && (currentUser.role === 'admin' || currentUser.role === 'super_admin') && (
+          <Suspense fallback={<div className="mx-auto max-w-7xl px-4 py-10 text-sm text-slate-600" role="status">Memuat dashboard...</div>}>
           <AdminView
             currentUser={currentUser}
             freelancers={freelancers}
@@ -730,6 +731,7 @@ export default function App() {
             onRefreshLeads={() => loadAdminData()}
             onShowToast={addToast}
           />
+          </Suspense>
         )}
       </main>
 

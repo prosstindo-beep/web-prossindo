@@ -163,7 +163,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             const isAvailable = talent.status === 'Available';
 
             return (
-              <div
+              <article
                 key={talent.id}
                 onClick={() => onSelectTalent(talent)}
                 className="group flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white transition-shadow hover:shadow-md"
@@ -206,8 +206,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
                   {/* Body Content */}
                   <div className="p-5 pb-3">
-                    <h3 className="font-extrabold text-slate-900 text-lg tracking-tight mb-2 group-hover:text-blue-600 transition-colors">
-                      {talent.name || 'Tanpa Nama'}
+                    <h3 className="mb-2 text-lg font-extrabold tracking-tight text-slate-900">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); onSelectTalent(talent); }} className="rounded text-left hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+                        {talent.name || 'Tanpa Nama'}
+                      </button>
                     </h3>
 
                     <div className="flex items-center gap-1.5 text-blue-700 text-xs font-bold mb-2">
@@ -238,7 +240,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     </button>
                   </div>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
