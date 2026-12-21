@@ -17,6 +17,23 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Secret scan
+        shell: bash
+        run: |
+          pattern='-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-(proj-)?[A-Za-z0-9_-]{20,}'
+          status=0
+          matches="$(git grep -I -l -E "$pattern" -- . ':(exclude).github/workflows/ci.yml' ':(exclude)package-lock.json')" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "::error::Pola secret ditemukan di file berikut (isi secret tidak ditampilkan):"
+            printf '%s\n' "$matches"
+            exit 1
+          elif [ "$status" -ne 1 ]; then
+            echo "::error::Secret scan gagal berjalan (exit $status)."
+            exit "$status"
+          fi
+          echo "Secret scan: tidak ada pola private key/token ditemukan."
+      - name: Dependency audit (production)
+        run: npm audit --omit=dev --audit-level=high
       - run: node --check server.js
       - run: npm run typecheck
       - run: npm test
