@@ -11,7 +11,7 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ADMIN_SESSION_SECRET;
 
-const { default: app, canPerformAdminUpdate, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
 let server;
 let baseUrl;
 
@@ -67,7 +67,7 @@ test('origin asing tidak menerima CORS', async () => {
 test('guard peran penting tetap ada di server', async () => {
   const source = await readFile(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(source, /requireAdminAuth\(req, res, \{ superOnly: true \}\)/);
-  assert.match(source, /cleanTable === 'members' && auth\.role !== 'super_admin'/);
+  assert.match(source, /!canDeleteDbTable\(auth\.role, cleanTable\)/);
   assert.match(source, /field !== 'id'/);
   assert.match(source, /HttpOnly; SameSite=Lax/);
 });
@@ -239,4 +239,59 @@ test('D-011 member langsung aktif bertanda pembuat dan audit', async () => {
   const adminView = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
   assert.match(adminView, /Dibuat oleh @/);
   assert.match(adminView, /Pembuat belum tercatat/);
+});
+
+
+test('D-012 admin arsip, SuperAdmin hapus permanen', async () => {
+  assert.equal(canDeleteDbTable('admin', 'freelancers'), false);
+  assert.equal(canDeleteDbTable('admin', 'wa_leads'), false);
+  assert.equal(canDeleteDbTable('super_admin', 'freelancers'), true);
+  assert.equal(canDeleteDbTable('super_admin', 'wa_leads'), true);
+  assert.deepEqual(
+    filterCatalog([{ id: 9, name: 'Arsip', archived_at: '2026-12-22' }], {}),
+    []
+  );
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /talent.*archive|archive.*talent/s);
+  assert.match(server, /lead\.delete/);
+  assert.match(server, /Hapus permanen hanya dapat dilakukan SuperAdmin/);
+  const migration = await readFile(
+    new URL('../supabase/migrations/20261222_d012_archive_talent_lead.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(migration, /freelancers[\s\S]*archived_at/);
+  assert.match(migration, /wa_leads[\s\S]*archived_at/);
+});
+
+
+test('D-013 email member tersamar untuk admin biasa', () => {
+  assert.equal(maskMemberEmail('prosstindo@gmail.com'), 'p***@gmail.com');
+  assert.equal(maskMemberEmail('a@example.com'), 'a***@example.com');
+  assert.equal(maskMemberEmail(''), '');
+  assert.deepEqual(
+    maskMemberRowsForRole([{ username: 'member-uji', email: 'prosstindo@gmail.com' }], 'admin'),
+    [{ username: 'member-uji', email: 'p***@gmail.com' }]
+  );
+  assert.deepEqual(
+    maskMemberRowsForRole([{ username: 'member-uji', email: 'prosstindo@gmail.com' }], 'super_admin'),
+    [{ username: 'member-uji', email: 'prosstindo@gmail.com' }]
+  );
+});
+
+
+test('D-016 admin baru wajib ganti password sebelum dashboard', async () => {
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /must_change_password: true/);
+  assert.match(server, /allowMustChangePassword: true/);
+  assert.match(server, /MUST_CHANGE_PASSWORD/);
+  assert.match(server, /admin\.password\.first_change/);
+  assert.match(server, /must_change_password: false/);
+  const migration = await readFile(
+    new URL('../supabase/migrations/20261222_d016_admin_must_change_password.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(migration, /must_change_password boolean not null default false/);
+  const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /password-change/);
+  assert.match(app, /Ganti password sementara/);
 });

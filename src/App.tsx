@@ -47,7 +47,7 @@ import {
 
 export default function App() {
   // Navigation & User State
-  const [currentView, setCurrentView] = useState<'loading' | 'login' | 'catalog' | 'detail' | 'admin'>('loading');
+  const [currentView, setCurrentView] = useState<'loading' | 'login' | 'catalog' | 'detail' | 'admin' | 'password-change'>('loading');
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
 
   // Data Collections
@@ -68,6 +68,10 @@ export default function App() {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [adminLoginLoading, setAdminLoginLoading] = useState<boolean>(false);
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
+  const [changingFirstPassword, setChangingFirstPassword] = useState(false);
   const [memberLoginLoading, setMemberLoginLoading] = useState<boolean>(false);
 
   // Modals
@@ -203,13 +207,15 @@ export default function App() {
             role: verifyRes.role as CurrentUser['role'],
             email: serverUser.email || '',
             username: serverUser.username || '',
-            name: serverUser.name || serverUser.username || 'Pengguna'
+            name: serverUser.name || serverUser.username || 'Pengguna',
+            must_change_password: (serverUser as CurrentUser).must_change_password === true
           };
           clearAdminSession();
           clearMemberSession();
           setCurrentUser(restoredUser);
           localStorage.setItem('currentUser', JSON.stringify(restoredUser));
-          setCurrentView(restoredUser.role === 'member' ? 'catalog' : 'admin');
+          setCurrentView(restoredUser.must_change_password ? 'password-change' : restoredUser.role === 'member' ? 'catalog' : 'admin');
+          if (restoredUser.must_change_password) return;
           getWaConfig().then((num) => { if (num) setAdminWa(num); });
           await loadFreelancers();
           if (restoredUser.role !== 'member') loadAdminData(restoredUser.role);
@@ -282,13 +288,19 @@ export default function App() {
         role: user.role,
         email: user.email || '',
         username: user.username,
-        name: user.name || user.username
+        name: user.name || user.username,
+        must_change_password: user.must_change_password === true
       };
       setCurrentUser(adminUser);
       localStorage.setItem('currentUser', JSON.stringify(adminUser));
       localStorage.removeItem('supabase_admin_session');
 
       setIsAdminModalOpen(false);
+      if (adminUser.must_change_password) {
+        setCurrentView('password-change');
+        addToast('Ganti password sementara terlebih dahulu sebelum memakai dashboard.', 'info');
+        return true;
+      }
       setCurrentView('admin');
       getWaConfig().then((num) => { if (num) setAdminWa(num); });
       addToast(
@@ -324,6 +336,9 @@ export default function App() {
       localStorage.setItem('currentUser', JSON.stringify(adminUser));
       localStorage.removeItem('supabase_admin_session');
       addToast(res.message || 'Kredensial berhasil diubah. Sesi lain telah dicabut.', 'success');
+      setCurrentView('admin');
+      getWaConfig().then((num) => { if (num) setAdminWa(num); });
+      await loadFreelancers();
       loadAdminData(adminUser.role);
       return true;
     }
@@ -407,6 +422,28 @@ export default function App() {
       return true;
     }
     addToast(`Gagal menghapus: ${res.error?.message || 'Kesalahan server'}`, 'error');
+    return false;
+  };
+
+  const handleArchiveFreelancer = async (id: number | string, archived: boolean): Promise<boolean> => {
+    const res = await dbProxy.update('freelancers', { archived_at: archived }, { id });
+    if (res.data && !res.error) {
+      setFreelancers((prev) => prev.map((f) => String(f.id) === String(id) ? { ...f, archived_at: archived ? new Date().toISOString() : null } : f));
+      addToast(archived ? 'Talent diarsipkan dan tidak tampil di katalog member.' : 'Talent dipulihkan ke katalog.', 'success');
+      return true;
+    }
+    addToast(`Gagal ${archived ? 'mengarsipkan' : 'memulihkan'} talent: ${res.error?.message || 'kesalahan server'}`, 'error');
+    return false;
+  };
+
+  const handleArchiveLead = async (id: number | string, archived: boolean): Promise<boolean> => {
+    const res = await dbProxy.update('wa_leads', { archived_at: archived }, { id });
+    if (res.data && !res.error) {
+      setWaLeads((prev) => prev.map((l) => String(l.id) === String(id) ? { ...l, archived_at: archived ? new Date().toISOString() : null } : l));
+      addToast(archived ? 'Lead diarsipkan.' : 'Lead dipulihkan.', 'success');
+      return true;
+    }
+    addToast(`Gagal ${archived ? 'mengarsipkan' : 'memulihkan'} lead: ${res.error?.message || 'kesalahan server'}`, 'error');
     return false;
   };
 
@@ -667,6 +704,56 @@ export default function App() {
           />
         )}
 
+        {currentView === 'password-change' && currentUser && (
+          <section className="mx-auto max-w-md px-4 py-10">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6">
+              <h1 className="text-xl font-bold text-slate-900">Ganti password sementara</h1>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                Halo @{currentUser.username}. Dashboard belum dapat dipakai sampai Anda membuat password baru yang kuat dan berbeda dari password sementara.
+              </p>
+              <form
+                className="mt-6 space-y-4"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (newAdminPassword !== confirmAdminPassword) {
+                    addToast('Konfirmasi password baru tidak sama.', 'error');
+                    return;
+                  }
+                  setChangingFirstPassword(true);
+                  const ok = await handleChangeAdminCredentials({
+                    currentPassword: temporaryPassword,
+                    newPassword: newAdminPassword
+                  });
+                  setChangingFirstPassword(false);
+                  if (ok) {
+                    setTemporaryPassword('');
+                    setNewAdminPassword('');
+                    setConfirmAdminPassword('');
+                  }
+                }}
+              >
+                <div>
+                  <label htmlFor="temporaryPassword" className="mb-1.5 block text-sm font-semibold text-slate-700">Password sementara</label>
+                  <input id="temporaryPassword" type="password" required autoComplete="current-password" value={temporaryPassword} onChange={(e) => setTemporaryPassword(e.target.value)} className="min-h-11 w-full rounded-xl border border-slate-200 px-4 text-sm outline-none focus:border-blue-600" />
+                </div>
+                <div>
+                  <label htmlFor="newAdminPassword" className="mb-1.5 block text-sm font-semibold text-slate-700">Password baru</label>
+                  <input id="newAdminPassword" type="password" required autoComplete="new-password" value={newAdminPassword} onChange={(e) => setNewAdminPassword(e.target.value)} className="min-h-11 w-full rounded-xl border border-slate-200 px-4 text-sm outline-none focus:border-blue-600" />
+                  <p className="mt-1 text-xs text-slate-500">Minimal 12 karakter dengan huruf besar, huruf kecil, angka, dan simbol.</p>
+                </div>
+                <div>
+                  <label htmlFor="confirmAdminPassword" className="mb-1.5 block text-sm font-semibold text-slate-700">Ulangi password baru</label>
+                  <input id="confirmAdminPassword" type="password" required autoComplete="new-password" value={confirmAdminPassword} onChange={(e) => setConfirmAdminPassword(e.target.value)} className="min-h-11 w-full rounded-xl border border-slate-200 px-4 text-sm outline-none focus:border-blue-600" />
+                </div>
+                <button type="submit" disabled={changingFirstPassword} className="min-h-12 w-full rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white disabled:opacity-50">
+                  {changingFirstPassword ? 'Menyimpan...' : 'Simpan password baru'}
+                </button>
+                <button type="button" onClick={handleLogout} className="min-h-11 w-full text-sm font-semibold text-slate-600">Keluar</button>
+              </form>
+            </div>
+          </section>
+        )}
+
         {currentView === 'catalog' && (
           <CatalogView
             freelancers={freelancers}
@@ -715,6 +802,8 @@ export default function App() {
             onRetryLoad={() => { loadFreelancers(); loadAdminData(); }}
             onSaveFreelancer={handleSaveFreelancer}
             onDeleteFreelancer={handleDeleteFreelancer}
+            onArchiveFreelancer={handleArchiveFreelancer}
+            onArchiveLead={handleArchiveLead}
             onCreateAdmin={handleCreateAdmin}
             onSetAdminStatus={handleSetAdminStatus}
             onDeleteAdmin={handleDeleteAdmin}

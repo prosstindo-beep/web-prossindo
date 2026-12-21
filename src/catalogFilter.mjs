@@ -4,7 +4,7 @@ export function filterCatalog(freelancers, { search = '', location = '', status 
     const haystack = [talent.name, talent.service, talent.location, talent.description]
       .map((value) => String(value || '').toLowerCase())
       .join(' ');
-    return (!query || haystack.includes(query)) &&
+    return !talent.archived_at && (!query || haystack.includes(query)) &&
       (!location || talent.location === location) &&
       (!status || talent.status === status);
   });

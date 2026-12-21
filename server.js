@@ -814,10 +814,16 @@ async function verifyAdminAuth(req) {
   if (!sessionUser || !isAdminRole(sessionUser.role)) return null;
 
   try {
-    const { data: adminRows, error: dbError } = await sb
+    let { data: adminRows, error: dbError } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, session_version')
+      .select('id, username, email, name, role, is_active, session_version, must_change_password')
       .eq('id', sessionUser.id);
+    if (dbError && /must_change_password/i.test(dbError.message || '')) {
+      ({ data: adminRows, error: dbError } = await sb
+        .from('admins')
+        .select('id, username, email, name, role, is_active, session_version')
+        .eq('id', sessionUser.id));
+    }
 
     if (dbError || !Array.isArray(adminRows)) return null;
 
@@ -835,6 +841,7 @@ async function verifyAdminAuth(req) {
     return {
       role: matchedAdmin.role,
       isSuperAdmin: matchedAdmin.role === 'super_admin',
+      mustChangePassword: matchedAdmin.must_change_password === true,
       user: {
         id: matchedAdmin.id,
         email: matchedAdmin.email || '',
@@ -842,7 +849,8 @@ async function verifyAdminAuth(req) {
         name: matchedAdmin.name || matchedAdmin.username || '',
         role: matchedAdmin.role,
         is_active: true,
-        session_version: Number(matchedAdmin.session_version || 1)
+        session_version: Number(matchedAdmin.session_version || 1),
+        must_change_password: matchedAdmin.must_change_password === true
       }
     };
   } catch (err) {
@@ -851,10 +859,14 @@ async function verifyAdminAuth(req) {
   }
 }
 
-async function requireAdminAuth(req, res, { superOnly = false } = {}) {
+async function requireAdminAuth(req, res, { superOnly = false, allowMustChangePassword = false } = {}) {
   const auth = await verifyAdminAuth(req);
   if (!auth) {
     res.status(401).json({ success: false, message: 'Akses ditolak. Sesi admin aktif diperlukan.' });
+    return null;
+  }
+  if (auth.mustChangePassword && !allowMustChangePassword) {
+    res.status(403).json({ success: false, code: 'MUST_CHANGE_PASSWORD', message: 'Ganti password sementara terlebih dahulu sebelum memakai dashboard.' });
     return null;
   }
   if (superOnly && auth.role !== 'super_admin') {
@@ -862,6 +874,12 @@ async function requireAdminAuth(req, res, { superOnly = false } = {}) {
     return null;
   }
   return auth;
+}
+
+function rejectMustChangePassword(auth, res) {
+  if (!auth?.mustChangePassword) return false;
+  res.status(403).json({ success: false, code: 'MUST_CHANGE_PASSWORD', message: 'Ganti password sementara terlebih dahulu sebelum memakai dashboard.' });
+  return true;
 }
 
 app.use((req,res,next)=>{
@@ -920,6 +938,27 @@ export function memberCreatorFields(auth = {}) {
   };
 }
 
+export function maskMemberEmail(email) {
+  const value = String(email || '').trim().toLowerCase();
+  if (!value) return value;
+  const [local, domain] = value.split('@');
+  if (!local || !domain) return '***';
+  return `${local.slice(0, 1)}***@${domain}`;
+}
+
+export function maskMemberRowsForRole(data, role) {
+  if (role === 'super_admin' || !data) return data;
+  const mask = (row) => row && Object.hasOwn(row, 'email')
+    ? { ...row, email: maskMemberEmail(row.email) }
+    : row;
+  return Array.isArray(data) ? data.map(mask) : mask(data);
+}
+
+export function canDeleteDbTable(role, table) {
+  if (role === 'super_admin') return ['freelancers', 'wa_leads', 'members'].includes(table);
+  return false;
+}
+
 export function canPerformAdminUpdate(role, table, updateData = {}) {
   if (role === 'super_admin') return true;
   if (role !== 'admin') return false;
@@ -953,6 +992,7 @@ app.get('/api/config/wa', sensitiveLimiter, async (req, res) => {
 // Menyimpan pembaruan konfigurasi WhatsApp langsung dan penuh ke tabel admin_config Supabase
 app.post('/api/config/wa', mutationLimiter, async (req, res) => {
   const adminAuth = await verifyAdminAuth(req);
+  if (rejectMustChangePassword(adminAuth, res)) return;
   if (!adminAuth) {
     return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi admin aktif diperlukan.' });
   }
@@ -1162,10 +1202,14 @@ app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
         is_active: true,
         session_version: 1,
         failed_login_count: 0,
-        locked_until: null
+        locked_until: null,
+        must_change_password: true
       }])
-      .select('id, username, email, name, role, is_active, created_at');
+      .select('id, username, email, name, role, is_active, created_at, must_change_password');
 
+    if (insErr && /must_change_password/i.test(insErr.message || '')) {
+      return res.status(503).json({ success: false, message: 'Fitur wajib ganti password belum aktif di database. Jalankan migrasi D-016 sebelum membuat admin baru.' });
+    }
     if (insErr) {
       if (insErr.code === '23505') {
         return res.status(409).json({
@@ -1188,6 +1232,7 @@ app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
         name: dbAdminRecord.name || cleanName,
         role: 'admin',
         is_active: true,
+        must_change_password: true,
         createdAt: dbAdminRecord.created_at || null
       }
     });
@@ -1202,7 +1247,7 @@ app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
 // saat ini diterbitkan ulang.
 app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
   try {
-    const adminAuth = await requireAdminAuth(req, res);
+    const adminAuth = await requireAdminAuth(req, res, { allowMustChangePassword: true });
     if (!adminAuth) return;
 
     const { current_password, new_username, new_password } = req.body || {};
@@ -1218,6 +1263,9 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
     }
 
     const wantsPasswordChange = typeof new_password === 'string' && new_password.length > 0;
+    if (adminAuth.mustChangePassword && !wantsPasswordChange) {
+      return res.status(400).json({ success: false, code: 'MUST_CHANGE_PASSWORD', message: 'Password baru wajib diisi dan harus berbeda dari password sementara.' });
+    }
     if (requestedUsername === adminAuth.user.username && !wantsPasswordChange) {
       return res.status(400).json({ success: false, message: 'Tidak ada username atau password baru yang diubah.' });
     }
@@ -1267,7 +1315,8 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
       username: requestedUsername,
       session_version: nextSessionVersion,
       failed_login_count: 0,
-      locked_until: null
+      locked_until: null,
+      must_change_password: false
     };
     if (wantsPasswordChange) {
       updateData.password_hash = await bcrypt.hash(new_password, 12);
@@ -1278,8 +1327,11 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
       .update(updateData)
       .eq('id', currentAdmin.id)
       .eq('session_version', Number(currentAdmin.session_version || 1))
-      .select('id, username, email, name, role, is_active, session_version');
+      .select('id, username, email, name, role, is_active, session_version, must_change_password');
 
+    if (updateError && /must_change_password/i.test(updateError.message || '')) {
+      return res.status(503).json({ success: false, message: 'Fitur wajib ganti password belum aktif di database. Jalankan migrasi D-016.' });
+    }
     if (updateError) {
       if (updateError.code === '23505') {
         return res.status(409).json({ success: false, message: 'Username sudah digunakan admin lain.' });
@@ -1299,11 +1351,12 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
       name: updatedAdmin.name || updatedAdmin.username,
       role: updatedAdmin.role,
       is_active: true,
-      session_version: Number(updatedAdmin.session_version || nextSessionVersion)
+      session_version: Number(updatedAdmin.session_version || nextSessionVersion),
+      must_change_password: false
     };
     const token = generateSessionToken(adminPayload);
     setSessionCookie(res,'admin',token);
-    await auditLog(req,adminPayload,'admin.credentials.change','admin',adminPayload.id);
+    await auditLog(req,adminPayload,adminAuth.mustChangePassword ? 'admin.password.first_change' : 'admin.credentials.change','admin',adminPayload.id);
     return res.json({
       success: true,
       message: 'Kredensial berhasil diubah. Sesi lain telah dicabut.',
@@ -1409,10 +1462,16 @@ async function handleAdminLogin(req, res) {
       });
     }
 
-    const { data: dbAdmins, error: queryErr } = await sb
+    let { data: dbAdmins, error: queryErr } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until')
+      .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until, must_change_password')
       .ilike('username', escapeLikePattern(username));
+    if (queryErr && /must_change_password/i.test(queryErr.message || '')) {
+      ({ data: dbAdmins, error: queryErr } = await sb
+        .from('admins')
+        .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until')
+        .ilike('username', escapeLikePattern(username)));
+    }
 
     if (queryErr || !Array.isArray(dbAdmins)) {
       console.error('[AUTH] Gagal query login admin:', queryErr?.message || 'data kosong');
@@ -1471,7 +1530,8 @@ async function handleAdminLogin(req, res) {
       name: foundDbAdmin.name || foundDbAdmin.username,
       role: foundDbAdmin.role,
       is_active: true,
-      session_version: Number(foundDbAdmin.session_version || 1)
+      session_version: Number(foundDbAdmin.session_version || 1),
+      must_change_password: foundDbAdmin.must_change_password === true
     };
     const token = generateSessionToken(adminPayload);
     setSessionCookie(res,'admin',token);
@@ -2206,7 +2266,7 @@ app.post('/api/upload/freelancer-image', uploadLimiter, async (req,res)=>{
 const DB_TABLE_RULES = {
   freelancers: {
     readAccess: 'member',
-    select: ['id', 'name', 'location', 'status', 'service', 'description', 'images', 'created_at'],
+    select: ['id', 'name', 'location', 'status', 'service', 'description', 'images', 'created_at', 'archived_at'],
     order: ['id', 'name', 'location', 'status', 'service', 'created_at'],
     filter: ['id', 'name', 'location', 'status', 'service'],
     defaultLimit: 500,
@@ -2238,7 +2298,7 @@ const DB_TABLE_RULES = {
   },
   wa_leads: {
     readAccess: 'admin',
-    select: ['id', 'member_name', 'talent_name', 'service', 'reference', 'created_at'],
+    select: ['id', 'member_name', 'talent_name', 'service', 'reference', 'created_at', 'archived_at'],
     order: ['id', 'member_name', 'talent_name', 'created_at'],
     filter: ['id', 'member_name', 'talent_name', 'service', 'reference'],
     defaultLimit: 500,
@@ -2614,10 +2674,10 @@ function sanitizeDbUpdateData(cleanTable, data) {
   }
 
   const allowedFields = cleanTable === 'freelancers'
-    ? [...Object.keys(rules), 'images']
+    ? [...Object.keys(rules), 'images', 'archived_at']
     : cleanTable === 'members'
       ? [...Object.keys(rules), 'is_active']
-      : Object.keys(rules);
+      : cleanTable === 'wa_leads' ? [...Object.keys(rules), 'archived_at'] : Object.keys(rules);
   const unknownError = rejectUnknownDbFields(data, allowedFields);
   if (unknownError) return unknownError;
 
@@ -2663,6 +2723,12 @@ function sanitizeDbUpdateData(cleanTable, data) {
     sanitized.images = images.value;
   }
 
+  if (data.archived_at !== undefined) {
+    if (data.archived_at === true) sanitized.archived_at = new Date().toISOString();
+    else if (data.archived_at === false || data.archived_at === null) sanitized.archived_at = null;
+    else return { error: 'Status arsip tidak valid.' };
+  }
+
   if (Object.keys(sanitized).length === 0) {
     return { error: 'Tidak ada kolom valid yang dapat diperbarui.' };
   }
@@ -2694,6 +2760,7 @@ async function handleDbSelect(req, res) {
         }
       });
     }
+    if (rejectMustChangePassword(auth, res)) return;
     if (rule.readAccess === 'super_admin' && auth.role !== 'super_admin') {
       return res.status(403).json({
         data: null,
@@ -2736,9 +2803,9 @@ async function handleDbSelect(req, res) {
         .map(record => projectDbRecord(record, options.selectFields));
 
       if (options.single || options.maybeSingle) {
-        return res.json({ data: list[0] || null, error: null });
+        return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(list[0] || null, auth.role) : list[0] || null, error: null });
       }
-      return res.json({ data: list, error: null });
+      return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(list, auth.role) : list, error: null });
     }
 
     const buildQuery = (fields) => {
@@ -2759,16 +2826,20 @@ async function handleDbSelect(req, res) {
     };
 
     let { data, error } = await runQuery(options.selectFields);
-    if (error && cleanTable === 'members' && /created_by_(username|role)/i.test(error.message || '')) {
+    if (error && /(created_by_(username|role)|archived_at)/i.test(error.message || '')) {
       ({ data, error } = await runQuery(
-        options.selectFields.filter((field) => !field.startsWith('created_by_'))
+        options.selectFields.filter((field) => !field.startsWith('created_by_') && field !== 'archived_at')
       ));
     }
     if (error) {
       return res.status(200).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
     }
 
-    return res.json({ data: cleanTable === 'freelancers' ? await signFreelancerImages(sb,data||[]) : (data || []), error: null });
+    let visibleData = data || [];
+    if (cleanTable === 'freelancers' && auth?.role === 'member') {
+      visibleData = visibleData.filter((row) => !row.archived_at);
+    }
+    return res.json({ data: cleanTable === 'freelancers' ? await signFreelancerImages(sb, visibleData) : cleanTable === 'members' ? maskMemberRowsForRole(visibleData, auth.role) : visibleData, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Select:', err.message || err);
     return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
@@ -2802,6 +2873,7 @@ async function handleDbInsert(req, res) {
       });
     }
 
+    if (rejectMustChangePassword(auth, res)) return;
     if (cleanTable === 'admins' || cleanTable === 'admin_config') {
       return res.status(403).json({
         data: null,
@@ -2856,7 +2928,7 @@ async function handleDbInsert(req, res) {
       if (!mockStore[cleanTable]) mockStore[cleanTable] = [];
       records.forEach(record => mockStore[cleanTable].push(record));
       return res.json({
-        data: records.map(record => projectDbRecord(record, DB_TABLE_RULES[cleanTable].select)),
+        data: cleanTable === 'members' ? maskMemberRowsForRole(records.map(record => projectDbRecord(record, DB_TABLE_RULES[cleanTable].select)), auth.role) : records.map(record => projectDbRecord(record, DB_TABLE_RULES[cleanTable].select)),
         error: null
       });
     }
@@ -2902,7 +2974,7 @@ async function handleDbInsert(req, res) {
 
     // Aman bila kode ter-deploy sebelum migrasi D-011: ulangi tanpa kolom
     // pembuat; audit log tetap mencatat aktor. Setelah migrasi, tanda tampil.
-    if (error && cleanTable === 'members' && /created_by_(username|role)/i.test(error.message || '')) {
+    if (error && /(created_by_(username|role)|archived_at)/i.test(error.message || '')) {
       const legacyRecords = records.map(({ created_by_username, created_by_role, ...record }) => record);
       const legacySelect = DB_TABLE_RULES.members.select
         .filter((column) => !column.startsWith('created_by_'))
@@ -2934,7 +3006,7 @@ async function handleDbInsert(req, res) {
         );
       }
     }
-    return res.json({ data, error: null });
+    return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(data, auth.role) : data, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Insert:', err.message || err);
     return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
@@ -2957,6 +3029,7 @@ async function handleDbUpdate(req, res) {
       return res.status(401).json({ data: null, error: { message: 'Akses ditolak: Sesi admin aktif diperlukan untuk memperbarui data.' } });
     }
 
+    if (rejectMustChangePassword(auth, res)) return;
     const cleanTable = table.toLowerCase();
     if (cleanTable === 'admins') {
       return res.status(403).json({
@@ -3029,7 +3102,7 @@ async function handleDbUpdate(req, res) {
           updatedList.push(projectDbRecord(targetList[i], DB_TABLE_RULES[cleanTable].select));
         }
       }
-      return res.json({ data: updatedList, error: null });
+      return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(updatedList, auth.role) : updatedList, error: null });
     }
 
     if (cleanTable === 'members') {
@@ -3107,11 +3180,17 @@ async function handleDbUpdate(req, res) {
       .eq('id', matchResult.value)
       .select(DB_TABLE_RULES[cleanTable].select.join(','));
 
+    if (error && /archived_at/i.test(error.message || '')) {
+      return res.status(503).json({ data: null, error: { message: 'Fitur arsip belum aktif di database. Jalankan migrasi D-012 terlebih dahulu.' } });
+    }
     if (error || !Array.isArray(data) || data.length !== 1) {
       return res.status(error ? 400 : 404).json({ data: null, error: { message: error ? 'Data tidak dapat diperbarui.' : 'Data tidak ditemukan.' } });
     }
-    await auditLog(req,{...auth.user,role:auth.role},`db.${cleanTable}.update`,cleanTable,matchResult.value);
-    return res.json({ data, error: null });
+    const auditAction = Object.hasOwn(updateData, 'archived_at')
+      ? `${cleanTable === 'freelancers' ? 'talent' : 'lead'}.${updateData.archived_at ? 'archive' : 'restore'}`
+      : `db.${cleanTable}.update`;
+    await auditLog(req,{...auth.user,role:auth.role},auditAction,cleanTable,matchResult.value);
+    return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(data, auth.role) : data, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Update:', err.message || err);
     return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
@@ -3134,6 +3213,7 @@ async function handleDbDelete(req, res) {
       return res.status(401).json({ success: false, error: { message: 'Akses ditolak: Sesi admin aktif diperlukan untuk menghapus data.' } });
     }
 
+    if (rejectMustChangePassword(auth, res)) return;
     const cleanTable = table.toLowerCase();
     if (cleanTable === 'admins' || cleanTable === 'admin_config') {
       return res.status(403).json({
@@ -3141,10 +3221,10 @@ async function handleDbDelete(req, res) {
         error: { message: 'Hapus langsung dari tabel ini tidak diizinkan. Gunakan endpoint pengelolaan khusus.' }
       });
     }
-    if (cleanTable === 'members' && auth.role !== 'super_admin') {
+    if (!canDeleteDbTable(auth.role, cleanTable)) {
       return res.status(403).json({
         success: false,
-        error: { message: 'Akses ditolak: Hanya SuperAdmin yang dapat menghapus member.' }
+        error: { message: 'Hapus permanen hanya dapat dilakukan SuperAdmin. Admin biasa dapat mengarsipkan talent dan lead.' }
       });
     }
 
@@ -3215,7 +3295,8 @@ async function handleDbDelete(req, res) {
     if (error || !Array.isArray(deletedRows) || deletedRows.length !== 1) {
       return res.status(error ? 400 : 404).json({ success: false, error: { message: error ? 'Data tidak dapat dihapus.' : 'Data tidak ditemukan.' } });
     }
-    await auditLog(req,{...auth.user,role:auth.role},`db.${cleanTable}.delete`,cleanTable,matchResult.value);
+    const deleteAction = cleanTable === 'freelancers' ? 'talent.delete' : cleanTable === 'wa_leads' ? 'lead.delete' : `db.${cleanTable}.delete`;
+    await auditLog(req,{...auth.user,role:auth.role},deleteAction,cleanTable,matchResult.value);
     return res.json({ success: true, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Delete:', err.message || err);

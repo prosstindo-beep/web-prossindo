@@ -51,6 +51,8 @@ interface AdminViewProps {
     newImageFiles: Array<{ image: string; name?: string }>;
   }) => Promise<boolean>;
   onDeleteFreelancer: (id: number | string) => Promise<boolean>;
+  onArchiveFreelancer: (id: number | string, archived: boolean) => Promise<boolean>;
+  onArchiveLead: (id: number | string, archived: boolean) => Promise<boolean>;
   onCreateAdmin: (data: { email?: string; password: string; name: string; username: string }) => Promise<boolean>;
   onSetAdminStatus: (id: number | string, isActive: boolean) => Promise<boolean>;
   onDeleteAdmin: (id: number | string) => Promise<boolean>;
@@ -86,6 +88,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onRetryLoad,
   onSaveFreelancer,
   onDeleteFreelancer,
+  onArchiveFreelancer,
+  onArchiveLead,
   onCreateAdmin,
   onSetAdminStatus,
   onDeleteAdmin,
@@ -964,7 +968,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <p className="mt-0.5 break-words text-sm text-slate-600">{f.service || 'Jasa umum'}</p>
                         <p className="break-words text-sm text-slate-500">{f.location || 'Indonesia'}</p>
                         <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${f.status === 'Available' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
-                          {f.status === 'Available' ? 'Tersedia' : 'Penuh'}
+                          {f.archived_at ? 'Arsip' : f.status === 'Available' ? 'Tersedia' : 'Penuh'}
                         </span>
                       </div>
                     </div>
@@ -972,9 +976,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button type="button" onClick={() => handleEditFreelancer(f)} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700">
                         <Edit3 className="h-4 w-4" /> Edit
                       </button>
-                      <button type="button" onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-sm font-semibold text-red-700">
-                        <Trash2 className="h-4 w-4" /> Hapus
+                      <button type="button" onClick={() => onArchiveFreelancer(f.id, !f.archived_at)} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700">
+                        {f.archived_at ? 'Pulihkan' : 'Arsip'}
                       </button>
+                      {isSuperAdmin && (
+                        <button type="button" onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-sm font-semibold text-red-700">
+                          <Trash2 className="h-4 w-4" /> Hapus permanen
+                        </button>
+                      )}
                     </div>
                   </article>
                 );
@@ -1019,7 +1028,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             f.status === 'Available' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
                           }`}>
-                            {f.status === 'Available' ? 'Tersedia' : 'Penuh'}
+                            {f.archived_at ? 'Arsip' : f.status === 'Available' ? 'Tersedia' : 'Penuh'}
                           </span>
                         </td>
                         <td className="py-3 pl-3 text-right">
@@ -1031,13 +1040,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })}
-                              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700"
-                              title="Hapus"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
+                            <button onClick={() => onArchiveFreelancer(f.id, !f.archived_at)} className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+                              {f.archived_at ? 'Pulihkan' : 'Arsip'}
                             </button>
+                            {isSuperAdmin && (
+                              <button onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700" title="Hapus permanen" aria-label="Hapus talent permanen">
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1212,7 +1222,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {!isSuperAdmin && (
             <p className="mb-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              Username dan email member yang sudah terdaftar hanya dapat diubah SuperAdmin.
+              Username dan email member yang sudah terdaftar hanya dapat diubah SuperAdmin. Email tampil tersamar untuk admin biasa.
             </p>
           )}
 
@@ -1415,15 +1425,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         {lead.member_name}
                       </h4>
                     </div>
-                    {lead.id && (
+                    {lead.id && (<>
                       <button
-                        onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })}
-                        className="p-2 -mr-1 -mt-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors active:scale-90"
-                        title="Hapus Entri"
+                        onClick={() => onArchiveLead(lead.id!, !lead.archived_at)}
+                        className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        {lead.archived_at ? 'Pulihkan' : 'Arsip'}
                       </button>
-                    )}
+                      {isSuperAdmin && <button type="button" onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50">Hapus permanen</button>}
+                    </>)}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/50">
@@ -1451,7 +1461,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="pt-1 flex items-center justify-between">
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                       <CheckCircle2 className="w-3 h-3" />
-                      Terkirim ke WA
+                      {lead.archived_at ? 'Arsip' : 'Terkirim ke WA'}
                     </span>
                   </div>
                 </div>
@@ -1493,19 +1503,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <td className="py-3 px-3 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                           <CheckCircle2 className="w-3 h-3" />
-                          Terkirim ke WA
+                          {lead.archived_at ? 'Arsip' : 'Terkirim ke WA'}
                         </span>
                       </td>
                       <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        {lead.id && (
+                        {lead.id && (<>
                           <button
-                            onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })}
-                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition-colors"
-                            title="Hapus Entri"
+                            onClick={() => onArchiveLead(lead.id!, !lead.archived_at)}
+                            className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            {lead.archived_at ? 'Pulihkan' : 'Arsip'}
                           </button>
-                        )}
+                          {isSuperAdmin && <button type="button" onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50">Hapus permanen</button>}
+                        </>)}
                       </td>
                     </tr>
                   ))}

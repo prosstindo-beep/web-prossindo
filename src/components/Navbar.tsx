@@ -4,7 +4,7 @@ import { Shield, LogOut, LayoutGrid } from 'lucide-react';
 
 interface NavbarProps {
   currentUser: CurrentUser | null;
-  currentView: 'loading' | 'login' | 'catalog' | 'detail' | 'admin';
+  currentView: 'loading' | 'login' | 'catalog' | 'detail' | 'admin' | 'password-change';
   onChangeView: (view: 'catalog' | 'admin') => void;
   onLogout: () => void;
 }

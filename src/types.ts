@@ -7,6 +7,7 @@ export interface Freelancer {
   description: string;
   images: string[] | string;
   created_at?: string;
+  archived_at?: string | null;
 }
 
 export interface Member {
@@ -42,11 +43,13 @@ export interface AdminSession {
     username: string;
     role: AdminRole;
     is_active?: boolean;
+    must_change_password?: boolean;
   };
 }
 
 export interface CurrentUser {
   role: 'member' | AdminRole;
+  must_change_password?: boolean;
   email?: string;
   username: string;
   name: string;
@@ -72,6 +75,7 @@ export interface WaLead {
   reference: string;
   status?: string;
   created_at?: string;
+  archived_at?: string | null;
 }
 
 export interface ToastMessage {
