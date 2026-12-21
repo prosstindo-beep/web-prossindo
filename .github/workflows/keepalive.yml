@@ -1,0 +1,20 @@
+name: Keepalive Supabase
+
+on:
+  schedule:
+    # 09:43 UTC = 16:43 Asia/Bangkok, berbeda dari Vercel Cron.
+    - cron: '43 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Panggil endpoint keepalive production
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-delay 10 --max-time 30 \
+            https://prossindo.vercel.app/api/keepalive
