@@ -443,8 +443,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   return (
-    <div className="animate-fadeIn mx-auto max-w-7xl space-y-6 px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+    <div className="animate-fadeIn mx-auto flex max-w-7xl flex-col gap-6 px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
+      <section className="order-1 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="text-sm font-semibold text-blue-700">
@@ -475,7 +475,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </section>
 
       {loadError && !loading && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between" role="alert">
+        <div className="order-2 flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between" role="alert">
           <div>
             <h2 className="text-sm font-bold text-red-900">Dashboard gagal dimuat sebagian</h2>
             <p className="mt-1 text-sm text-red-800">{loadError}</p>
@@ -485,18 +485,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* Menu cepat dashboard */}
-      <nav aria-label="Menu dashboard" className="z-30 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 min-[430px]:grid-cols-3 sm:sticky sm:top-20 sm:flex sm:flex-wrap">
-        {isSuperAdmin && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-600 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member</a>}
-        <a href="#kelola-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-emerald-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Kelola Member</a>
-        {isSuperAdmin && <a href="#riwayat-tindakan" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Riwayat Tindakan</a>}
-        {isSuperAdmin && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-900 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Kelola Admin</a>}
-        <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Kelola Talent</a>
-        <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Lead WhatsApp</a>
-        <a href="#akun-saya" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800">Akun Saya</a>
+      <nav aria-label="Menu dashboard" className="order-3 z-30 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 min-[430px]:grid-cols-3 sm:sticky sm:top-20 sm:flex sm:flex-wrap">
+        {isSuperAdmin && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member{memberLoginRequests.length ? ` (${memberLoginRequests.length})` : ''}</a>}
+        <a href="#kelola-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Member</a>
+        {isSuperAdmin && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Admin</a>}
+        <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Talent</a>
+        <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Lead WhatsApp</a>
+        <a href="#akun-saya" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Akun Saya</a>
+        {isSuperAdmin && <a href="#riwayat-tindakan" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Riwayat Tindakan</a>}
       </nav>
 
       {/* WhatsApp Configuration Bar */}
-      <div className="flex flex-col rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="order-8 flex flex-col rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
             <Phone className="w-6 h-6" />
@@ -542,7 +542,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {isSuperAdmin && (
-        <div id="persetujuan-member" className="scroll-mt-24 rounded-2xl border border-blue-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
+        <div id="persetujuan-member" className="order-4 scroll-mt-24 rounded-2xl border border-blue-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
@@ -618,7 +618,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      <div id="akun-saya" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
+      <div id="akun-saya" className="order-9 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-slate-900 text-white">
             <KeyRound className="w-5 h-5" />
@@ -693,7 +693,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* SECTION 1: KELOLA TALENTA FREELANCER (SUPABASE STORAGE) */}
-      <div id="kelola-talent" className="grid scroll-mt-24 grid-cols-1 items-start gap-6 sm:scroll-mt-36 lg:grid-cols-12">
+      <div id="kelola-talent" className="order-6 grid scroll-mt-24 grid-cols-1 items-start gap-6 sm:scroll-mt-36 lg:grid-cols-12">
         {/* Form Tambah / Edit Talent */}
         <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 lg:col-span-5">
           <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-100">
@@ -1052,10 +1052,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* SECTION 2: KELOLA MEMBER (ADMIN & SUPERADMIN) DAN ADMIN (SUPERADMIN) */}
-      <div className={`grid grid-cols-1 ${isSuperAdmin ? 'lg:grid-cols-2' : 'max-w-3xl'} items-start gap-6`}>
+      <div className={`order-5 grid grid-cols-1 ${isSuperAdmin ? 'lg:grid-cols-2' : 'max-w-3xl'} items-start gap-6`}>
         {/* Kelola Akun Admin — hanya SuperAdmin */}
         {isSuperAdmin && (
-        <div id="kelola-admin" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
+        <div id="kelola-admin" className="order-2 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
               <ShieldCheck className="w-5 h-5" />
@@ -1198,7 +1198,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
 
         {/* Kelola Akun Member — Admin & SuperAdmin, hapus hanya SuperAdmin */}
-        <div id="kelola-member" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
+        <div id="kelola-member" className="order-1 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
               <Users className="w-5 h-5" />
@@ -1338,7 +1338,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {isSuperAdmin && (
-        <section id="riwayat-tindakan" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
+        <section id="riwayat-tindakan" className="order-10 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <h2 className="text-base font-bold text-slate-900">Riwayat Tindakan</h2>
           <p className="mt-1 text-xs text-slate-500">100 tindakan sensitif terakhir. Data sensitif seperti nomor WhatsApp dan token tidak ditampilkan.</p>
           {loading ? (
@@ -1367,7 +1367,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* SECTION 3: RIWAYAT LEAD WHATSAPP */}
-      <div id="lead-whatsapp" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
+      <div id="lead-whatsapp" className="order-7 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">

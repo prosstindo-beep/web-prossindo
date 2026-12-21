@@ -2,6 +2,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { buildMemberEditUpdate } from '../src/memberEdit.mjs';
+import { filterCatalog } from '../src/catalogFilter.mjs';
 
 // Mode Vercel mencegah server.js membuka port tetap saat diimpor untuk test.
 process.env.VERCEL = '1';
@@ -163,4 +164,31 @@ test('riwayat tindakan aman dan modal/error memiliki guard', async () => {
   const catalog = await readFile(new URL('../src/components/CatalogView.tsx', import.meta.url), 'utf8');
   assert.match(catalog, /Katalog gagal dimuat/);
   assert.match(catalog, /Coba lagi/);
+});
+
+
+test('katalog mencari semua field, filter status, dan urut', () => {
+  const rows = [
+    { id: 1, name: 'Bima', service: 'Fotografi', location: 'Jakarta', description: 'Produk', status: 'Available', created_at: '2026-01-01' },
+    { id: 2, name: 'Ayu', service: 'Desain', location: 'Bandung', description: 'Logo', status: 'Busy', created_at: '2026-02-01' }
+  ];
+  assert.deepEqual(filterCatalog(rows, { search: 'logo' }).map((r) => r.id), [2]);
+  assert.deepEqual(filterCatalog(rows, { search: 'jakarta', status: 'Available' }).map((r) => r.id), [1]);
+  assert.deepEqual(filterCatalog(rows, { sort: 'newest' }).map((r) => r.id), [2, 1]);
+  assert.deepEqual(filterCatalog(rows, { search: 'tidak-ada' }), []);
+});
+
+test('dashboard, lead, dan pending login memiliki guard UX', async () => {
+  const admin = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
+  assert.ok(admin.indexOf('#persetujuan-member') < admin.indexOf('#kelola-member'));
+  assert.ok(admin.indexOf('#kelola-member') < admin.indexOf('#kelola-admin'));
+  assert.ok(admin.indexOf('#akun-saya') < admin.indexOf('#riwayat-tindakan'));
+  assert.match(admin, /id="persetujuan-member" className="order-4/);
+  const modals = await readFile(new URL('../src/components/Modals.tsx', import.meta.url), 'utf8');
+  assert.match(modals, /Lead belum berhasil dicatat/);
+  assert.match(modals, /Tetap buka WhatsApp tanpa catatan lead/);
+  const login = await readFile(new URL('../src/components/LoginView.tsx', import.meta.url), 'utf8');
+  assert.match(login, /sessionStorage\.setItem\('prossindo_pending_login'/);
+  assert.doesNotMatch(login, /sessionStorage\.setItem\([^)]*requestToken/);
+  assert.match(login, /token permintaan tidak disimpan/);
 });

@@ -562,21 +562,18 @@ export default function App() {
     talent_name: string;
     service: string;
     reference: string;
-  }) => {
+  }): Promise<boolean> => {
     const res = await dbProxy.insert('wa_leads', [leadData]);
 
     if (res.error?.status === 401) {
       clearSessionAndRequireLogin();
-      return;
+      return false;
     }
-
-    if (res.data && Array.isArray(res.data)) {
+    if (res.error || !res.data) {
+      return false;
+    }
+    if (Array.isArray(res.data)) {
       setWaLeads((prev) => [...(res.data as WaLead[]), ...prev]);
-      return;
-    }
-
-    if (res.error) {
-      console.warn('Gagal mencatat lead WhatsApp:', res.error.message);
     }
 
     // Member tidak boleh membaca daftar lead; refresh hanya untuk admin.
@@ -590,6 +587,7 @@ export default function App() {
           }
         });
     }
+    return true;
   };
 
   // Handle Delete Lead

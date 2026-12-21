@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Freelancer } from '../types';
 import talentPlaceholder from '../assets/talent-placeholder.svg';
+import { filterCatalog } from '../catalogFilter.mjs';
 import { 
   Search, 
   MapPin, 
@@ -31,6 +32,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('');
+  const [selectedStatus, setSelectedStatus] = useState('');
+  const [sort, setSort] = useState('name');
 
   // Extract unique locations
   const locations = useMemo(() => {
@@ -43,15 +46,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     return Array.from(set).sort();
   }, [freelancers]);
 
-  // Filtered freelancers
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return freelancers.filter((f) => {
-      const matchName = (f.name || '').toLowerCase().includes(q);
-      const matchLoc = !selectedLocation || f.location === selectedLocation;
-      return matchName && matchLoc;
-    });
-  }, [freelancers, search, selectedLocation]);
+  const filtered = useMemo(
+    () => filterCatalog(freelancers, { search, location: selectedLocation, status: selectedStatus, sort }),
+    [freelancers, search, selectedLocation, selectedStatus, sort]
+  );
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
@@ -75,8 +73,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama talent"
-                aria-label="Cari nama talent"
+                placeholder="Cari nama, layanan, lokasi, atau deskripsi"
+                aria-label="Cari nama, layanan, lokasi, atau deskripsi talent"
                 className="min-h-11 w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm font-medium transition-all"
               />
             </div>
@@ -98,6 +96,16 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <Filter className="absolute right-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
             </div>
           </div>
+
+          <select value={selectedStatus} onChange={(e) => setSelectedStatus(e.target.value)} aria-label="Filter status" className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium outline-none focus:border-blue-600 sm:w-40">
+            <option value="">Semua Status</option>
+            <option value="Available">Tersedia</option>
+            <option value="Busy">Penuh</option>
+          </select>
+          <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Urutan katalog" className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium outline-none focus:border-blue-600 sm:w-40">
+            <option value="name">Nama A-Z</option>
+            <option value="newest">Terbaru</option>
+          </select>
 
           {/* Results Badge */}
           <div className="text-right sm:text-left self-end sm:self-center">
@@ -129,8 +137,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             Belum ada talent yang sesuai
           </h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            {search || selectedLocation
-              ? 'Coba gunakan kata kunci pencarian lain atau ubah filter lokasi.'
+            {search || selectedLocation || selectedStatus
+              ? 'Tidak ada hasil untuk pencarian dan filter ini. Coba kata kunci atau filter lain.'
               : 'Admin dapat menambahkan talent melalui dashboard.'}
           </p>
         </div>

@@ -33,6 +33,27 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const pollingRef = useRef(false);
+  const [recoveredPending, setRecoveredPending] = useState<{
+    username: string;
+    matchingCode: string;
+    expiresAt: string;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem('prossindo_pending_login');
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved?.username && saved?.matchingCode && new Date(saved.expiresAt).getTime() > Date.now()) {
+        setRecoveredPending(saved);
+        setUsername(saved.username);
+      } else {
+        sessionStorage.removeItem('prossindo_pending_login');
+      }
+    } catch {
+      sessionStorage.removeItem('prossindo_pending_login');
+    }
+  }, []);
 
   useEffect(() => {
     if (step !== 'pending' || !expiresAt) return;
@@ -48,6 +69,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         setStep('username');
         setRequestToken('');
         setMatchingCode('');
+        sessionStorage.removeItem('prossindo_pending_login');
       }
     };
 
@@ -69,6 +91,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         if (cancelled) return;
 
         if (result.status === 'approved') {
+          sessionStorage.removeItem('prossindo_pending_login');
           return;
         }
         if (result.status === 'rejected' || result.status === 'expired' || result.status === 'consumed') {
@@ -76,6 +99,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           setStep('username');
           setRequestToken('');
           setMatchingCode('');
+          sessionStorage.removeItem('prossindo_pending_login');
           return;
         }
         if (result.message) {
@@ -109,7 +133,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setUsername(cleanUsername);
       setRequestToken(result.requestToken);
       setMatchingCode(result.matchingCode);
-      setExpiresAt(result.expiresAt || new Date(Date.now() + 10 * 60 * 1000).toISOString());
+      const nextExpiresAt = result.expiresAt || new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      setExpiresAt(nextExpiresAt);
+      setRecoveredPending(null);
+      sessionStorage.setItem('prossindo_pending_login', JSON.stringify({
+        username: cleanUsername,
+        matchingCode: result.matchingCode,
+        expiresAt: nextExpiresAt
+      }));
       setInfoMessage(result.message);
       setStep('pending');
     } else {
@@ -122,6 +153,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRequestToken('');
     setMatchingCode('');
     setExpiresAt('');
+    sessionStorage.removeItem('prossindo_pending_login');
     setErrorMessage(null);
     setInfoMessage(null);
   };
@@ -188,6 +220,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </p>
               </div>
 
+              {recoveredPending && (
+                <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900">
+                  Halaman sempat dimuat ulang saat permintaan <strong>@{recoveredPending.username}</strong> dengan kode <strong>{recoveredPending.matchingCode.slice(0, 3)} {recoveredPending.matchingCode.slice(3)}</strong> menunggu. Demi keamanan, token permintaan tidak disimpan, jadi persetujuan lama tidak dapat membuka katalog di halaman ini. Tekan tombol di bawah untuk membuat permintaan dan kode baru, lalu sebutkan kode baru kepada SuperAdmin.
+                </div>
+              )}
+
               {errorMessage && (
                 <div id="memberLoginErrorAlert" role="alert" className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -246,7 +284,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
 
               <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl p-3 leading-relaxed">
-                Jangan tutup halaman ini sebelum disetujui.
+                Jangan tutup atau muat ulang halaman ini sebelum disetujui. Bila terlanjur, buat permintaan baru agar kode dan sesi tetap terhubung.
               </p>
 
               <button

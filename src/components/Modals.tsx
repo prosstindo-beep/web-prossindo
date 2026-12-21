@@ -144,7 +144,7 @@ interface ContactWaModalProps {
   talent: Freelancer | null;
   adminWa: string;
   defaultMemberName: string;
-  onLogLead: (leadData: { member_name: string; talent_name: string; service: string; reference: string }) => Promise<void>;
+  onLogLead: (leadData: { member_name: string; talent_name: string; service: string; reference: string }) => Promise<boolean>;
 }
 
 export const ContactWaModal: React.FC<ContactWaModalProps> = ({
@@ -158,6 +158,8 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
   const [memberName, setMemberName] = useState(defaultMemberName || '');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [leadError, setLeadError] = useState<string | null>(null);
+  const [pendingWaUrl, setPendingWaUrl] = useState('');
   const modalRef = useAccessibleModal(isOpen && Boolean(talent), onClose);
 
   // Selalu perbarui dan isi otomatis nilai nama member ketika modal dibuka
@@ -175,40 +177,32 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
     e.preventDefault();
     const finalMember = memberName.trim() || defaultMemberName || 'Member';
     const finalNote = note.trim() || 'Katalog Talent PROSS INDO';
-
     const message = `Halo Admin,\n\nSaya *${finalMember}* ingin Order Talent berikut:\n- Nama: ${talent.name || '-'}\n- Layanan: ${talent.service || '-'}\n- Lokasi: ${talent.location || '-'}\n- Catatan/Kebutuhan: ${note.trim()}\n\nTerima kasih!`;
     const waUrl = `https://wa.me/${cleanWa}?text=${encodeURIComponent(message)}`;
-    
-    // Perbaikan iOS Safari Popup Blocker:
-    // Safari memblokir window.open jika dipanggil setelah await asynchronous.
-    // Solusi andal: Buka jendela referensi secara langsung pada sinkronisasi klik pengguna
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    let waWindow: Window | null = null;
-    if (!isMobile) {
-      waWindow = window.open('about:blank', '_blank');
-    }
 
     setSubmitting(true);
+    setLeadError(null);
+    setPendingWaUrl('');
+    let recorded = false;
     try {
-      // Pencatatan Lead ke database tetap berjalan
-      await onLogLead({
+      recorded = await onLogLead({
         member_name: finalMember,
         talent_name: talent.name || 'Talent',
         service: talent.service || '-',
         reference: finalNote
       });
-    } catch (err) {
-      console.warn('Lead log notice:', err);
+    } catch {
+      recorded = false;
     } finally {
       setSubmitting(false);
     }
 
-    if (waWindow && !waWindow.closed) {
-      waWindow.location.href = waUrl;
-    } else {
-      // Untuk perangkat mobile (iOS / Android), gunakan navigasi langsung yang kompatibel penuh dengan aplikasi WhatsApp
-      window.location.href = waUrl;
+    if (!recorded) {
+      setPendingWaUrl(waUrl);
+      setLeadError('Lead belum berhasil dicatat. WhatsApp belum dibuka agar tidak dianggap sudah tercatat.');
+      return;
     }
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
     onClose();
   };
 
@@ -285,6 +279,14 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
             />
           </div>
 
+          {leadError && (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              <p>{leadError}</p>
+              <button type="button" onClick={() => { window.open(pendingWaUrl, '_blank', 'noopener,noreferrer'); onClose(); }} className="mt-3 min-h-11 rounded-lg border border-red-300 bg-white px-4 font-semibold text-red-800">
+                Tetap buka WhatsApp tanpa catatan lead
+              </button>
+            </div>
+          )}
           <div className="pt-2">
             <button
               type="submit"
@@ -294,7 +296,7 @@ export const ContactWaModal: React.FC<ContactWaModalProps> = ({
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Membuka WhatsApp...</span>
+                  <span>Mencatat lead...</span>
                 </>
               ) : (
                 <>
