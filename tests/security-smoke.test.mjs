@@ -195,12 +195,14 @@ test('dashboard, lead, dan pending login memiliki guard UX', async () => {
 
 
 test('dokumentasi, meta privat, lazy dashboard, dan kartu semantik', async () => {
-  const contract = await readFile(new URL('../../API_CONTRACT.md', import.meta.url), 'utf8');
+  const contract = await readFile(new URL('../API_CONTRACT.md', import.meta.url), 'utf8');
   assert.match(contract, /D-008/);
   assert.match(contract, /D-010/);
   assert.match(contract, /signed URL 1 jam/);
   assert.match(contract, /audit-log/);
   assert.match(contract, /keepalive/);
+  assert.match(contract, /D-017/);
+  assert.match(contract, /\/api\/push\/subscribe/);
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
   assert.match(readme, /npm run check/);
   assert.match(readme, /Rollback/);
