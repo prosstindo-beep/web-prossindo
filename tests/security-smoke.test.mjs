@@ -458,3 +458,16 @@ test('D-019 username member unik global tanpa kode tenant', async () => {
   assert.match(migration,/lower\(username\)/);
   assert.match(migration,/duplikat lintas tenant/);
 });
+
+
+test('D-020 username admin unik global tanpa kode tenant', async () => {
+  const modal=await readFile(new URL('../src/components/Modals.tsx',import.meta.url),'utf8');
+  assert.doesNotMatch(modal,/Kode tenant/);
+  const server=await readFile(new URL('../server.js',import.meta.url),'utf8');
+  assert.match(server,/exactAdmins\.length === 1/);
+  assert.match(server,/Username admin sudah digunakan\. Buat username yang berbeda\./);
+  const migration=await readFile(new URL('../supabase/migrations/20261222_d020_admin_username_global.sql',import.meta.url),'utf8');
+  assert.match(migration,/admins_username_global_unique_idx/);
+  assert.match(migration,/lower\(username\)/);
+  assert.match(migration,/duplikat lintas tenant/);
+});

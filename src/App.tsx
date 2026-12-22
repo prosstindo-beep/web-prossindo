@@ -297,9 +297,9 @@ export default function App() {
   }, [addToast, loadFreelancers]);
 
   // Handle Admin / SuperAdmin Login
-  const handleAdminLogin = async (username: string, pass: string, tenantId = 'pross-indo'): Promise<boolean> => {
+  const handleAdminLogin = async (username: string, pass: string): Promise<boolean> => {
     setAdminLoginLoading(true);
-    const res = await loginAdminApi(username, pass, tenantId);
+    const res = await loginAdminApi(username, pass);
     setAdminLoginLoading(false);
 
     if (
@@ -313,8 +313,8 @@ export default function App() {
         email: user.email || '',
         username: user.username,
         name: user.name || user.username,
-        tenant_id: user.tenant_id || tenantId,
-        active_tenant_id: user.tenant_id || tenantId,
+        tenant_id: user.tenant_id || 'pross-indo',
+        active_tenant_id: user.tenant_id || 'pross-indo',
         is_owner: Boolean(user.is_owner),
         must_change_password: user.must_change_password === true
       };

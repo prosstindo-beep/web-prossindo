@@ -167,3 +167,8 @@ frontend/backend berubah.
 ## D-019 Login member tanpa kode tenant
 
 Username member unik global lintas tenant. Membuat/mengedit username yang sudah dipakai ditolak dengan pesan membuat username berbeda, tanpa menyebut tenant pemiliknya. Form member hanya username dan server menemukan satu tenant cocok.
+
+
+## D-020 Login admin tanpa kode tenant
+
+Username admin unik global lintas tenant. Membuat/mengedit username yang sudah dipakai ditolak dengan pesan membuat username berbeda, tanpa menyebut tenant pemiliknya. Login admin/Owner hanya username + password; tenant sesi berasal dari database.

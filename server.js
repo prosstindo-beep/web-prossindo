@@ -905,6 +905,23 @@ app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
     return res.status(400).json({ success: false, message: 'Slug, nama, masa, atau tenggang lisensi tidak valid.' });
   }
   const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success:false, message:'Database belum terkonfigurasi.' });
+  let pendingAdmin = null;
+  if (req.body?.admin_username || req.body?.admin_password) {
+    const adminUsername = normalizeUsername(req.body.admin_username);
+    const adminName = String(req.body.admin_name || adminUsername || '').trim().slice(0, 100);
+    const adminEmail = normalizeOptionalEmail(req.body.admin_email);
+    const passwordError = !adminUsername ? 'Username admin pelanggan tidak valid.' : validateStrongPassword(req.body.admin_password, adminUsername);
+    if (passwordError || !adminName || adminEmail === undefined) {
+      return res.status(400).json({ success:false, message:passwordError || 'Data admin pelanggan tidak valid.' });
+    }
+    const { data: owners, error: ownerError } = await sb.from('admins').select('id,username').ilike('username', escapeLikePattern(adminUsername));
+    if (ownerError || !Array.isArray(owners)) return res.status(503).json({ success:false, message:'Gagal memeriksa username admin.' });
+    if (owners.some(a=>String(a.username||'').trim().toLowerCase()===adminUsername)) {
+      return res.status(409).json({ success:false, message:'Username admin sudah digunakan. Buat username yang berbeda.' });
+    }
+    pendingAdmin = { adminUsername, adminName, adminEmail };
+  }
   const expiresAt = new Date(Date.now() + months * 30 * 86400000).toISOString();
   const { error: tenantError } = await sb.from('tenants').insert([{ slug, name, status: 'active', is_platform_owner: false }]);
   if (tenantError) return res.status(tenantError.code === '23505' ? 409 : 503).json({ success: false, message: tenantError.code === '23505' ? 'Slug tenant sudah dipakai.' : 'Tenant belum dapat dibuat.' });
@@ -914,21 +931,15 @@ app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
   if (licenseError) return res.status(503).json({ success: false, message: 'Tenant dibuat tetapi lisensi gagal; periksa panel pemilik.' });
   await sb.from('subscriptions').insert([{ tenant_slug: slug, license_id: license.id, plan, status: 'active', current_period_end: expiresAt }]);
   let createdAdmin = null;
-  if (req.body?.admin_username || req.body?.admin_password) {
-    const adminUsername = normalizeUsername(req.body.admin_username);
-    const adminName = String(req.body.admin_name || adminUsername || '').trim().slice(0, 100);
-    const adminEmail = normalizeOptionalEmail(req.body.admin_email);
-    const passwordError = !adminUsername ? 'Username admin pelanggan tidak valid.' : validateStrongPassword(req.body.admin_password, adminUsername);
-    if (passwordError || !adminName || adminEmail === undefined) {
-      return res.status(400).json({ success: false, message: passwordError || 'Data admin pelanggan tidak valid. Tenant dan lisensi sudah dibuat.' });
-    }
+  if (pendingAdmin) {
+    const { adminUsername, adminName, adminEmail } = pendingAdmin;
     const { data: adminRows, error: adminError } = await sb.from('admins').insert([{
       tenant_id: slug, username: adminUsername, email: adminEmail, name: adminName,
       password_hash: await bcrypt.hash(req.body.admin_password, 12), role: 'admin',
       is_active: true, session_version: 1, failed_login_count: 0, locked_until: null,
       must_change_password: true
     }]).select('id, username, tenant_id, role');
-    if (adminError) return res.status(409).json({ success: false, message: 'Tenant dan lisensi dibuat, tetapi admin pelanggan gagal dibuat.' });
+    if (adminError) return res.status(409).json({ success: false, message: adminError.code==='23505' ? 'Username admin sudah digunakan. Buat username yang berbeda. Tenant dan lisensi sudah dibuat.' : 'Tenant dan lisensi dibuat, tetapi admin pelanggan gagal dibuat.' });
     createdAdmin = adminRows?.[0] || null;
   }
   licenseStatusCache.clear();
@@ -1403,24 +1414,22 @@ app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
 
     const { data: existingDbAdmins, error: existingError } = await sb
       .from('admins')
-      .select('id, username, email, tenant_id')
-      .eq('tenant_id', tenantId);
+      .select('id, username, email, tenant_id');
 
     if (existingError || !Array.isArray(existingDbAdmins)) {
       console.error('[AUTH] Gagal memeriksa duplikasi admin:', existingError?.message);
       return res.status(500).json({ success: false, message: 'Gagal memeriksa data admin di database.' });
     }
 
-    const duplicateAdmin = existingDbAdmins.find(admin =>
-      String(admin.username || '').trim().toLowerCase() === cleanUsername ||
-      (cleanEmail && String(admin.email || '').trim().toLowerCase() === cleanEmail)
-    );
-
-    if (duplicateAdmin) {
-      return res.status(409).json({
-        success: false,
-        message: 'Username atau email admin sudah digunakan. Akun lama tidak diubah.'
-      });
+    const duplicateUsername = existingDbAdmins.some(admin =>
+      String(admin.username || '').trim().toLowerCase() === cleanUsername);
+    const duplicateEmail = cleanEmail && existingDbAdmins.some(admin =>
+      normalizeTenantSlug(admin.tenant_id) === tenantId &&
+      String(admin.email || '').trim().toLowerCase() === cleanEmail);
+    if (duplicateUsername || duplicateEmail) {
+      return res.status(409).json({ success:false, message: duplicateUsername
+        ? 'Username admin sudah digunakan. Buat username yang berbeda.'
+        : 'Email admin sudah digunakan di usaha ini. Akun lama tidak diubah.' });
     }
 
     const bcryptPasswordHash = await bcrypt.hash(password, 12);
@@ -1449,7 +1458,7 @@ app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
       if (insErr.code === '23505') {
         return res.status(409).json({
           success: false,
-          message: 'Username atau email admin sudah digunakan. Akun lama tidak diubah.'
+          message: 'Username admin sudah digunakan. Buat username yang berbeda.'
         });
       }
       console.error('[AUTH] Gagal INSERT admin:', insErr.message);
@@ -1521,8 +1530,7 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
 
     const { data: adminRows, error: queryError } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, session_version, password_hash, tenant_id')
-      .eq('tenant_id', adminAuth.user.tenant_id);
+      .select('id, username, email, name, role, is_active, session_version, password_hash, tenant_id');
 
     if (queryError || !Array.isArray(adminRows)) {
       return res.status(503).json({ success: false, message: 'Gagal memeriksa data admin.' });
@@ -1543,7 +1551,7 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
       String(admin.username || '').trim().toLowerCase() === requestedUsername
     );
     if (duplicateUsername) {
-      return res.status(409).json({ success: false, message: 'Username sudah digunakan admin lain.' });
+      return res.status(409).json({ success: false, message: 'Username admin sudah digunakan. Buat username yang berbeda.' });
     }
 
     const nextSessionVersion = Number(currentAdmin.session_version || 1) + 1;
@@ -1571,7 +1579,7 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
     }
     if (updateError) {
       if (updateError.code === '23505') {
-        return res.status(409).json({ success: false, message: 'Username sudah digunakan admin lain.' });
+        return res.status(409).json({ success: false, message: 'Username admin sudah digunakan. Buat username yang berbeda.' });
       }
       console.error('[AUTH] Gagal mengubah kredensial admin:', updateError.message);
       return res.status(500).json({ success: false, message: 'Gagal mengubah kredensial admin.' });
@@ -1682,7 +1690,6 @@ app.post('/api/admin/:id/status', mutationLimiter, async (req, res) => {
 async function handleAdminLogin(req, res) {
   try {
     const username = normalizeUsername(req.body?.username);
-    const tenantId = normalizeTenantSlug(req.body?.tenant_id || req.body?.tenant_slug);
     const password = req.body?.password;
 
     if (!username || !password || typeof password !== 'string' || password.length > 128) {
@@ -1705,13 +1712,11 @@ async function handleAdminLogin(req, res) {
     let { data: dbAdmins, error: queryErr } = await sb
       .from('admins')
       .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until, must_change_password, tenant_id')
-      .eq('tenant_id', tenantId)
       .ilike('username', escapeLikePattern(username));
     if (queryErr && /must_change_password/i.test(queryErr.message || '')) {
       ({ data: dbAdmins, error: queryErr } = await sb
         .from('admins')
         .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until, tenant_id')
-        .eq('tenant_id', tenantId)
         .ilike('username', escapeLikePattern(username)));
     }
 
@@ -1724,9 +1729,10 @@ async function handleAdminLogin(req, res) {
       });
     }
 
-    const foundDbAdmin = dbAdmins.find(admin =>
-      String(admin.username || '').trim().toLowerCase() === username
-    );
+    const exactAdmins = dbAdmins.filter(admin =>
+      String(admin.username || '').trim().toLowerCase() === username);
+    const foundDbAdmin = exactAdmins.length === 1 ? exactAdmins[0] : null;
+    const tenantId = foundDbAdmin ? normalizeTenantSlug(foundDbAdmin.tenant_id) : DEFAULT_TENANT_SLUG;
 
     const passwordHash = foundDbAdmin?.password_hash || DUMMY_BCRYPT_HASH;
     const isMatch = await bcrypt.compare(password, passwordHash);

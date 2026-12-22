@@ -419,6 +419,9 @@ function storeAdminSessionFromResponse(data: any): AdminSession | null {
       username: userPayload.username,
       name: userPayload.name || userPayload.username,
       role,
+      tenant_id: userPayload.tenant_id,
+      is_owner: Boolean(userPayload.is_owner),
+      must_change_password: userPayload.must_change_password === true,
       is_active: userPayload.is_active
     }
   };
@@ -430,7 +433,6 @@ function storeAdminSessionFromResponse(data: any): AdminSession | null {
 export async function loginAdminApi(
   username: string,
   password: string,
-  tenantId = 'pross-indo'
 ): Promise<{
   success: boolean;
   session?: AdminSession;
@@ -444,7 +446,7 @@ export async function loginAdminApi(
         'Content-Type': 'application/json',
         'Accept': 'application/json'
       },
-      body: JSON.stringify({ username: username.trim().toLowerCase(), password, tenant_id: tenantId })
+      body: JSON.stringify({ username: username.trim().toLowerCase(), password })
     });
 
     const data = await res.json().catch(() => ({}));
