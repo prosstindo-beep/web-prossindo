@@ -162,3 +162,8 @@ frontend/backend berubah.
   tenant dan admin pelanggan, serta mengelola lisensi.
 - Admin pelanggan tidak dapat mengakses tenant lain atau Panel Lisensi.
 - Lisensi kedaluwarsa mengunci tenant itu saja; Owner tetap dapat memulihkan.
+
+
+## D-019 Login member tanpa kode tenant
+
+Username member unik global lintas tenant. Membuat/mengedit username yang sudah dipakai ditolak dengan pesan membuat username berbeda, tanpa menyebut tenant pemiliknya. Form member hanya username dan server menemukan satu tenant cocok.

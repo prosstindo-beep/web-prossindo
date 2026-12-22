@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, ArrowRight, Loader2, Users, Lock, AlertCircle, UserRound, KeyRound, Clock3 } from 'lucide-react';
 
 interface LoginViewProps {
-  onRequestMemberLogin: (username: string, tenantId: string) => Promise<{
+  onRequestMemberLogin: (username: string) => Promise<{
     success: boolean;
     requestToken?: string;
     matchingCode?: string;
@@ -26,7 +26,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
 }) => {
   const [step, setStep] = useState<'username' | 'pending'>('username');
   const [username, setUsername] = useState('');
-  const [tenantId, setTenantId] = useState('pross-indo');
   const [requestToken, setRequestToken] = useState('');
   const [matchingCode, setMatchingCode] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
@@ -119,8 +118,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     };
   }, [step, requestToken, onPollMemberLogin]);
 
-  const handleUsernameSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitUsername = async () => {
     const cleanUsername = username.trim().toLowerCase();
     if (!cleanUsername) {
       setErrorMessage('Isi username member terlebih dahulu.');
@@ -129,7 +127,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     setErrorMessage(null);
     setInfoMessage(null);
-    const result = await onRequestMemberLogin(cleanUsername, tenantId.trim().toLowerCase() || 'pross-indo');
+    const result = await onRequestMemberLogin(cleanUsername);
     if (result.success && result.requestToken && result.matchingCode) {
       setUsername(cleanUsername);
       setRequestToken(result.requestToken);
@@ -148,6 +146,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setErrorMessage(result.message);
     }
   };
+
+  const handleUsernameSubmit = async (e: React.FormEvent) => { e.preventDefault(); await submitUsername(); };
 
   const handleCancelPending = () => {
     setStep('username');
@@ -181,7 +181,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 Masuk sebagai member
               </h2>
               <p className="text-xs text-slate-500">
-                Masukkan username, lalu tunggu persetujuan admin tenant.
+                Masukkan username saja, lalu tunggu persetujuan admin usaha Anda.
               </p>
             </div>
             <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
@@ -195,11 +195,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <label htmlFor="memberUsernameInput" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                   Username
                 </label>
-                <div>
-                    <label htmlFor="member-tenant" className="mb-1.5 block text-sm font-semibold text-slate-700">Kode tenant</label>
-                    <input id="member-tenant" value={tenantId} onChange={(e) => setTenantId(e.target.value.toLowerCase())} placeholder="pross-indo" autoCapitalize="none" autoCorrect="off" className="min-h-11 w-full rounded-xl border border-slate-200 px-4 text-sm outline-none focus:border-blue-600" />
-                  </div>
-                  <div className="relative">
+                <div className="relative">
                   <UserRound className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="memberUsernameInput"
@@ -221,7 +217,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   />
                 </div>
                 <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                  Katalog terbuka setelah SuperAdmin menyetujui permintaan ini.
+                  Sistem otomatis menemukan usaha Anda. Katalog terbuka setelah admin usaha menyetujui.
                 </p>
               </div>
 

@@ -1841,6 +1841,14 @@ async function findMemberByUsername(sb, username, tenantId = DEFAULT_TENANT_SLUG
   return exactMatches.length === 1 ? exactMatches[0] : null;
 }
 
+async function findActiveMembersByUsername(sb, username) {
+  const { data, error } = await sb.from('members')
+    .select('id, username, name, email, is_active, session_version, created_at, tenant_id')
+    .eq('is_active', true).ilike('username', escapeLikePattern(username));
+  if (error) { const e=new Error('Gagal memeriksa data member.'); e.cause=error; throw e; }
+  return (Array.isArray(data)?data:[]).filter(m=>String(m.username||'').trim().toLowerCase()===username);
+}
+
 async function expireMemberLoginRequests(sb, filters = {}) {
   let query = sb
     .from('member_login_requests')
@@ -1869,7 +1877,6 @@ async function expireMemberLoginRequests(sb, filters = {}) {
 app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res) => {
   try {
     const username = normalizeUsername(req.body?.username);
-    const tenantId = normalizeTenantSlug(req.body?.tenant_id || req.body?.tenant_slug);
     const deviceId = typeof req.body?.device_id === 'string'
       ? req.body.device_id.trim()
       : '';
@@ -1889,9 +1896,15 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       });
     }
 
-    let member;
+    let matches;
     try {
-      member = await findMemberByUsername(sb, username, tenantId);
+      matches = await findActiveMembersByUsername(sb, username);
+      const usable=[];
+      for (const candidate of matches) {
+        const license=await getLicenseStatusForTenant(candidate.tenant_id);
+        if (license.canUse) usable.push({...candidate, tenant_name: license.tenantName || candidate.tenant_id});
+      }
+      matches=usable;
     } catch (err) {
       console.error('[MEMBER LOGIN] Gagal memeriksa member:', err.cause?.message || err.message || err);
       return res.status(503).json({
@@ -1901,11 +1914,9 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
     }
 
     const proof = createMemberLoginRequestProof();
-
-    // Username tidak ada/nonaktif menerima bentuk respons yang sama, tetapi
-    // tidak dibuatkan antrean dashboard dan tidak akan pernah disetujui.
-    const tenantLicense = await getLicenseStatusForTenant(tenantId);
-    if (!member || member.is_active !== true || !tenantLicense.canUse) {
+    const member = matches.length === 1 ? matches[0] : null;
+    const tenantId = member ? normalizeTenantSlug(member.tenant_id) : DEFAULT_TENANT_SLUG;
+    if (!member) {
       return res.status(202).json({
         success: true,
         status: 'pending',
@@ -1988,7 +1999,9 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       message: MEMBER_LOGIN_REQUEST_MESSAGE,
       request_token: proof.requestToken,
       matching_code: proof.matchingCode,
-      expires_at: proof.expiresAt
+      expires_at: proof.expiresAt,
+      tenant_id: tenantId,
+      tenant_name: member.tenant_name
     });
   } catch (err) {
     console.error('[MEMBER LOGIN] Kesalahan membuat permintaan:', err.message || err);
@@ -3173,8 +3186,7 @@ async function handleDbInsert(req, res) {
     if (cleanTable === 'members') {
       const { data: existingMembers, error: existingError } = await sb
         .from('members')
-        .select('id, username, email, tenant_id')
-        .eq('tenant_id', tenantId);
+        .select('id, username, email, tenant_id');
 
       if (existingError || !Array.isArray(existingMembers)) {
         return res.status(503).json({
@@ -3183,9 +3195,12 @@ async function handleDbInsert(req, res) {
         });
       }
 
-      const duplicate = records.some(record => existingMembers.some(member =>
-        String(member.username || '').trim().toLowerCase() === record.username.toLowerCase() ||
-        (record.email && String(member.email || '').trim().toLowerCase() === record.email)
+      const duplicateUsername = records.some(record => existingMembers.some(member =>
+        String(member.username || '').trim().toLowerCase() === record.username.toLowerCase()
+      ));
+      const duplicate = duplicateUsername || records.some(record => existingMembers.some(member =>
+        normalizeTenantSlug(member.tenant_id) === tenantId &&
+        record.email && String(member.email || '').trim().toLowerCase() === record.email
       ));
       const duplicateInBatch = new Set(records.map(record => record.username.toLowerCase())).size !== records.length ||
         new Set(records.map(record => record.email).filter(Boolean)).size !== records.filter(record => record.email).length;
@@ -3193,7 +3208,9 @@ async function handleDbInsert(req, res) {
       if (duplicate || duplicateInBatch) {
         return res.status(409).json({
           data: null,
-          error: { message: 'Username atau email member sudah digunakan. Data lama tidak diubah.' }
+          error: { message: duplicateUsername || duplicateInBatch
+            ? 'Username member sudah digunakan. Buat username yang berbeda.'
+            : 'Email member sudah digunakan di usaha ini. Data lama tidak diubah.' }
         });
       }
     }
@@ -3227,7 +3244,7 @@ async function handleDbInsert(req, res) {
       if (cleanTable === 'members' && error.code === '23505') {
         return res.status(409).json({
           data: null,
-          error: { message: 'Username atau email member sudah digunakan. Data lama tidak diubah.' }
+          error: { message: 'Username member sudah digunakan. Buat username yang berbeda.' }
         });
       }
       return res.status(400).json({ data: null, error: { message: 'Data tidak dapat diproses.' } });
@@ -3345,6 +3362,18 @@ async function handleDbUpdate(req, res) {
       }
 
       const currentMember = currentMembers[0];
+      if (updateData.username !== undefined &&
+          updateData.username.toLowerCase() !== String(currentMember.username).toLowerCase()) {
+        const { data: usernameOwners, error: usernameError } = await sb.from('members')
+          .select('id, username').ilike('username', escapeLikePattern(updateData.username));
+        if (usernameError || !Array.isArray(usernameOwners)) {
+          return res.status(503).json({ data:null, error:{ message:'Gagal memeriksa username member.' } });
+        }
+        if (usernameOwners.some(m => String(m.id) !== String(currentMember.id) &&
+            String(m.username||'').trim().toLowerCase() === updateData.username.toLowerCase())) {
+          return res.status(409).json({ data:null, error:{ message:'Username member sudah digunakan. Buat username yang berbeda.' } });
+        }
+      }
       const identityChanged =
         (updateData.username !== undefined && updateData.username !== currentMember.username) ||
         (updateData.email !== undefined && updateData.email !== (currentMember.email || null)) ||
@@ -3408,6 +3437,9 @@ async function handleDbUpdate(req, res) {
       .eq('id', matchResult.value)
       .select(DB_TABLE_RULES[cleanTable].select.join(','));
 
+    if (error && cleanTable === 'members' && error.code === '23505') {
+      return res.status(409).json({ data: null, error: { message: 'Username member sudah digunakan. Buat username yang berbeda.' } });
+    }
     if (error && /archived_at/i.test(error.message || '')) {
       return res.status(503).json({ data: null, error: { message: 'Fitur arsip belum aktif di database. Jalankan migrasi D-012 terlebih dahulu.' } });
     }

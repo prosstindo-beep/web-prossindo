@@ -263,9 +263,9 @@ export default function App() {
   }, [loadFreelancers, loadAdminData, clearSessionAndRequireLogin]);
 
   // Handle Member Username + SuperAdmin Approval
-  const handleRequestMemberLogin = useCallback(async (username: string, tenantId = 'pross-indo') => {
+  const handleRequestMemberLogin = useCallback(async (username: string) => {
     setMemberLoginLoading(true);
-    const res = await requestMemberLoginApi(username, tenantId);
+    const res = await requestMemberLoginApi(username);
     setMemberLoginLoading(false);
     return res;
   }, []);

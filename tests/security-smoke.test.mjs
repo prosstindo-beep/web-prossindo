@@ -443,3 +443,18 @@ test('branding tenant aktif dan Owner tidak terkunci tenant nonaktif', async () 
   const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(server, /tenantName: tenant\.name/);
 });
+
+
+
+test('D-019 username member unik global tanpa kode tenant', async () => {
+  const login=await readFile(new URL('../src/components/LoginView.tsx',import.meta.url),'utf8');
+  assert.doesNotMatch(login,/Kode tenant|member-tenant|Pilih usaha Anda/);
+  const server=await readFile(new URL('../server.js',import.meta.url),'utf8');
+  assert.match(server,/findActiveMembersByUsername/);
+  assert.doesNotMatch(server,/choose_tenant|choice_token/);
+  assert.match(server,/Username member sudah digunakan\. Buat username yang berbeda\./);
+  const migration=await readFile(new URL('../supabase/migrations/20261222_d019_member_username_global.sql',import.meta.url),'utf8');
+  assert.match(migration,/members_username_global_unique_idx/);
+  assert.match(migration,/lower\(username\)/);
+  assert.match(migration,/duplikat lintas tenant/);
+});

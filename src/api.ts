@@ -675,7 +675,7 @@ function getOrCreateDeviceId(): string {
   return deviceId;
 }
 
-export async function requestMemberLoginApi(username: string, tenantId = 'pross-indo'): Promise<{
+export async function requestMemberLoginApi(username: string): Promise<{
   success: boolean;
   status?: string;
   requestToken?: string;
@@ -698,7 +698,6 @@ export async function requestMemberLoginApi(username: string, tenantId = 'pross-
       },
       body: JSON.stringify({
         username: cleanUsername,
-        tenant_id: tenantId,
         device_id: getOrCreateDeviceId()
       })
     });
