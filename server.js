@@ -782,11 +782,11 @@ function rejectMustChangePassword(auth, res) {
 export function evaluateLicenseStatus({ tenant, license, subscription } = {}, now = Date.now()) {
   if (!tenant || tenant.status === 'disabled' || !license || license.status === 'disabled' ||
       ['disabled', 'canceled'].includes(subscription?.status)) {
-    return { status: 'disabled', canUse: false, tenantSlug: tenant?.slug || DEFAULT_TENANT_SLUG, plan: license?.plan || null, expiresAt: license?.expires_at || null, graceEndsAt: null };
+    return { status: 'disabled', canUse: false, tenantSlug: tenant?.slug || DEFAULT_TENANT_SLUG, tenantName: tenant?.name || 'PROSS INDO', plan: license?.plan || null, expiresAt: license?.expires_at || null, graceEndsAt: null };
   }
   const expiresAt = license.expires_at || subscription?.current_period_end || null;
   if (!expiresAt) {
-    return { status: 'active', canUse: true, tenantSlug: tenant.slug, plan: license.plan, expiresAt: null, graceEndsAt: null, isPlatformOwner: Boolean(tenant.is_platform_owner) };
+    return { status: 'active', canUse: true, tenantSlug: tenant.slug, tenantName: tenant.name || tenant.slug, plan: license.plan, expiresAt: null, graceEndsAt: null, isPlatformOwner: Boolean(tenant.is_platform_owner) };
   }
   const expiryMs = new Date(expiresAt).getTime();
   const graceEndsMs = expiryMs + Number(license.grace_days || 0) * 86400000;
@@ -795,6 +795,7 @@ export function evaluateLicenseStatus({ tenant, license, subscription } = {}, no
     status,
     canUse: status !== 'expired',
     tenantSlug: tenant.slug,
+    tenantName: tenant.name || tenant.slug,
     plan: license.plan,
     expiresAt: new Date(expiryMs).toISOString(),
     graceEndsAt: new Date(graceEndsMs).toISOString(),

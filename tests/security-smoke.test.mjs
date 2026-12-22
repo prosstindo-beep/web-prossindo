@@ -428,3 +428,18 @@ test('D-018 isolasi tenant Owner dan admin pelanggan', async () => {
   assert.match(panel, /Kelola tenant/);
   assert.match(panel, /admin_username/);
 });
+
+
+test('branding tenant aktif dan Owner tidak terkunci tenant nonaktif', async () => {
+  const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /license\?\.tenantName/);
+  assert.match(app, /isOwnerUser && license && !license\.canUse/);
+  assert.match(app, /Kembali ke tenant induk & Panel Lisensi/);
+  assert.doesNotMatch(app, /license\.isPlatformOwner\) \?/);
+  const admin = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
+  assert.match(admin, /Dashboard \{tenantName\}/);
+  const navbar = await readFile(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
+  assert.match(navbar, /tenantName/);
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /tenantName: tenant\.name/);
+});

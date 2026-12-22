@@ -107,6 +107,7 @@ export interface LicenseStatus {
   status: 'active' | 'grace' | 'expired' | 'disabled' | string;
   canUse: boolean;
   tenantSlug: string;
+  tenantName?: string;
   plan?: string | null;
   expiresAt?: string | null;
   graceEndsAt?: string | null;

@@ -41,6 +41,7 @@ interface AdminViewProps {
   loading: boolean;
   loadError?: string | null;
   auditLogs?: AuditLogEntry[];
+  tenantName?: string;
   onRetryLoad?: () => void;
   onSaveFreelancer: (data: {
     id?: number | string;
@@ -87,6 +88,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   loading,
   loadError,
   auditLogs = [],
+  tenantName = 'PROSS INDO',
   onRetryLoad,
   onSaveFreelancer,
   onDeleteFreelancer,
@@ -461,7 +463,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {isOwner ? 'SuperAdmin Owner' : `Admin ${currentUser.tenant_id || ''}`}
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-              Dashboard PROSS INDO
+              Dashboard {tenantName}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
               Kelola talent, member, dan lead WhatsApp.

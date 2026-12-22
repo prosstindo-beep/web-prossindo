@@ -31,6 +31,7 @@ import {
   logoutApi,
   verifyAuthApi,
   fetchLicenseStatusApi,
+  setActiveTenantApi,
   clearAdminSession,
   clearMemberSession,
 } from './api';
@@ -701,6 +702,18 @@ export default function App() {
     }));
   };
 
+  const isOwnerUser = currentUser?.role === 'super_admin' && (currentUser.is_owner || (currentUser.tenant_id || 'pross-indo') === 'pross-indo');
+  const tenantName = license?.tenantName || (license?.tenantSlug === 'pross-indo' || !license ? 'PROSS INDO' : license.tenantSlug);
+  const returnToOwnerTenant = async () => {
+    const result = await setActiveTenantApi('pross-indo');
+    if (result.success) {
+      window.location.hash = 'lisensi-tenant';
+      window.location.reload();
+    } else {
+      addToast(result.message || 'Belum dapat kembali ke tenant induk.', 'error');
+    }
+  };
+
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
       {/* Toast Notifications */}
@@ -719,16 +732,23 @@ export default function App() {
           setCurrentView(view);
         }}
         onLogout={handleLogout}
+        tenantName={tenantName}
       />
 
       {/* Main Content Areas based on currentView */}
+      {isOwnerUser && license && !license.canUse && (
+        <div className="bg-red-100 px-4 py-3 text-center text-sm font-semibold text-red-900" role="alert">
+          <span>Tenant {tenantName} sedang nonaktif/berakhir. Anda tetap dapat mengelola sebagai Owner.</span>{' '}
+          <button type="button" onClick={returnToOwnerTenant} className="min-h-11 rounded-lg bg-red-800 px-3 font-semibold text-white">Kembali ke tenant induk & Panel Lisensi</button>
+        </div>
+      )}
       {license?.status === 'grace' && (
         <div className="bg-amber-100 px-4 py-3 text-center text-sm font-semibold text-amber-900" role="status">
           Langganan masuk masa tenggang{license.graceEndsAt ? ` sampai ${new Date(license.graceEndsAt).toLocaleDateString('id-ID')}` : ''}. Perpanjang agar layanan tidak terkunci.
         </div>
       )}
       <main className="flex-1">
-        {license && !license.canUse && !(currentUser?.role === 'super_admin' && license.isPlatformOwner) ? (
+        {license && !license.canUse && !isOwnerUser ? (
           <section className="mx-auto max-w-md px-4 py-12">
             <div className="rounded-2xl border border-red-200 bg-white p-6 text-center">
               <h1 className="text-xl font-bold text-slate-900">Langganan berakhir</h1>
@@ -844,6 +864,7 @@ export default function App() {
             loading={dashboardLoading || catalogLoading}
             loadError={dashboardError || catalogError}
             auditLogs={auditLogs}
+            tenantName={tenantName}
             onRetryLoad={() => { loadFreelancers(); loadAdminData(); }}
             onSaveFreelancer={handleSaveFreelancer}
             onDeleteFreelancer={handleDeleteFreelancer}
@@ -875,7 +896,7 @@ export default function App() {
         <footer className="border-t border-slate-200/80 bg-white py-6 mt-12">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-center text-xs text-slate-500">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-800">PROSS INDO</span>
+              <span className="font-bold text-slate-800">{tenantName}</span>
               <span>&bull;</span>
               <span>Katalog talent privat</span>
             </div>
