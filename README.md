@@ -106,3 +106,10 @@ berbayar yang tidak pause karena aktivitas rendah.
 - SuperAdmin tenant induk mengelola lisensi dari dashboard.
 - Lisensi berakhir mengunci API tenant dengan `402 LICENSE_EXPIRED`;
   masa tenggang tetap dapat dipakai dengan peringatan.
+
+
+## D-018 Multi-tenant
+
+Owner platform adalah SuperAdmin tenant `pross-indo`. Admin pelanggan hanya
+mengelola tenantnya. Login admin/member memakai kode tenant. Owner memilih
+tenant aktif dari Panel Lisensi untuk melihat dan mengelola tenant pelanggan.

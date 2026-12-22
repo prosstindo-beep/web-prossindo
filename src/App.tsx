@@ -157,13 +157,14 @@ export default function App() {
     try {
       const role = roleOverride || currentUser?.role;
       const isSuperAdmin = role === 'super_admin';
+      const isOwner = isSuperAdmin;
 
       const [adminList, membersRes, leadsRes, loginRequests, auditRes] = await Promise.all([
-        isSuperAdmin ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
+        isOwner ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
         dbProxy.select<Member>('members'),
         dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
-        isSuperAdmin ? fetchMemberLoginRequestsApi() : Promise.resolve([] as MemberLoginRequest[]),
-        isSuperAdmin ? fetchAuditLogApi() : Promise.resolve({ entries: [] as AuditLogEntry[], error: undefined as string | undefined })
+        fetchMemberLoginRequestsApi(),
+        fetchAuditLogApi()
       ]);
 
       if (membersRes.error?.status === 401 || leadsRes.error?.status === 401) {
@@ -225,6 +226,9 @@ export default function App() {
             email: serverUser.email || '',
             username: serverUser.username || '',
             name: serverUser.name || serverUser.username || 'Pengguna',
+            tenant_id: serverUser.tenant_id || 'pross-indo',
+            active_tenant_id: serverUser.active_tenant_id || serverUser.tenant_id || 'pross-indo',
+            is_owner: Boolean(serverUser.is_owner),
             must_change_password: (serverUser as CurrentUser).must_change_password === true
           };
           clearAdminSession();
@@ -258,9 +262,9 @@ export default function App() {
   }, [loadFreelancers, loadAdminData, clearSessionAndRequireLogin]);
 
   // Handle Member Username + SuperAdmin Approval
-  const handleRequestMemberLogin = useCallback(async (username: string) => {
+  const handleRequestMemberLogin = useCallback(async (username: string, tenantId = 'pross-indo') => {
     setMemberLoginLoading(true);
-    const res = await requestMemberLoginApi(username);
+    const res = await requestMemberLoginApi(username, tenantId);
     setMemberLoginLoading(false);
     return res;
   }, []);
@@ -273,7 +277,8 @@ export default function App() {
         role: 'member',
         username: res.member.username,
         email: res.member.email || '',
-        name: res.member.name || res.member.username
+        name: res.member.name || res.member.username,
+        tenant_id: (res.member as any).tenant_id || 'pross-indo'
       };
       setCurrentUser(userObj);
       localStorage.setItem('currentUser', JSON.stringify(userObj));
@@ -291,9 +296,9 @@ export default function App() {
   }, [addToast, loadFreelancers]);
 
   // Handle Admin / SuperAdmin Login
-  const handleAdminLogin = async (username: string, pass: string): Promise<boolean> => {
+  const handleAdminLogin = async (username: string, pass: string, tenantId = 'pross-indo'): Promise<boolean> => {
     setAdminLoginLoading(true);
-    const res = await loginAdminApi(username, pass);
+    const res = await loginAdminApi(username, pass, tenantId);
     setAdminLoginLoading(false);
 
     if (
@@ -307,6 +312,9 @@ export default function App() {
         email: user.email || '',
         username: user.username,
         name: user.name || user.username,
+        tenant_id: user.tenant_id || tenantId,
+        active_tenant_id: user.tenant_id || tenantId,
+        is_owner: Boolean(user.is_owner),
         must_change_password: user.must_change_password === true
       };
       setCurrentUser(adminUser);
@@ -470,6 +478,7 @@ export default function App() {
     password: string;
     name: string;
     username: string;
+    tenant_id?: string;
   }): Promise<boolean> => {
     const res = await createAdminApi(adminData);
     if (res.success) {

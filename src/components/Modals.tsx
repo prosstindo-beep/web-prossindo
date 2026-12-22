@@ -19,7 +19,7 @@ import {
 interface AdminLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onLogin: (username: string, pass: string) => Promise<boolean>;
+  onLogin: (username: string, pass: string, tenantId: string) => Promise<boolean>;
   loading: boolean;
 }
 
@@ -30,6 +30,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   loading
 }) => {
   const [username, setUsername] = useState('');
+  const [tenantId, setTenantId] = useState('pross-indo');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const modalRef = useAccessibleModal(isOpen, onClose);
@@ -39,7 +40,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) return;
-    const ok = await onLogin(username.trim().toLowerCase(), password);
+    const ok = await onLogin(username.trim().toLowerCase(), password, tenantId.trim().toLowerCase() || 'pross-indo');
     if (ok) {
       setUsername('');
       setPassword('');
@@ -71,6 +72,11 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-sm font-semibold text-slate-700">Kode tenant</label>
+            <input type="text" required value={tenantId} onChange={(e) => setTenantId(e.target.value.toLowerCase())} placeholder="pross-indo" autoCapitalize="none" autoCorrect="off" className="min-h-11 w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-blue-600 outline-none text-sm" />
+          </div>
+
           <div>
             <label className="mb-1.5 block text-sm font-semibold text-slate-700">
               Username

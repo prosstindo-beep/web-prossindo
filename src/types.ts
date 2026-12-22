@@ -30,6 +30,7 @@ export interface AdminAccount {
   name?: string;
   role: AdminRole;
   is_active?: boolean;
+  tenant_id?: string;
   createdAt?: string | null;
 }
 
@@ -44,11 +45,16 @@ export interface AdminSession {
     role: AdminRole;
     is_active?: boolean;
     must_change_password?: boolean;
+    tenant_id?: string;
+    is_owner?: boolean;
   };
 }
 
 export interface CurrentUser {
   role: 'member' | AdminRole;
+  tenant_id?: string;
+  active_tenant_id?: string;
+  is_owner?: boolean;
   must_change_password?: boolean;
   email?: string;
   username: string;

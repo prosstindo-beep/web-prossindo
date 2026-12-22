@@ -13,6 +13,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+export const DEFAULT_TENANT_SLUG = 'pross-indo';
+export function normalizeTenantSlug(value, fallback = DEFAULT_TENANT_SLUG) {
+  const slug = String(value || '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{1,62}$/.test(slug) ? slug : fallback;
+}
+export function isPlatformOwnerAuth(auth) {
+  return auth?.role === 'super_admin' && normalizeTenantSlug(auth?.user?.tenant_id) === DEFAULT_TENANT_SLUG;
+}
+export function resolveTargetTenant(auth, requestedTenant, activeTenant) {
+  const ownTenant = normalizeTenantSlug(auth?.user?.tenant_id);
+  if (!isPlatformOwnerAuth(auth)) return ownTenant;
+  return normalizeTenantSlug(requestedTenant || activeTenant, ownTenant);
+}
+export function canAccessTenant(auth, tenantId) {
+  return isPlatformOwnerAuth(auth) || normalizeTenantSlug(auth?.user?.tenant_id) === normalizeTenantSlug(tenantId);
+}
 const PORT = 3000;
 
 // Percayai proxy reversibel pertama (NGINX/Cloud Run/Vercel) untuk identifikasi IP yang aman
@@ -202,22 +218,22 @@ function getSupabaseClient() {
   return supabaseClientInstance;
 }
 
-async function getAppConfigFromDb() {
+async function getAppConfigFromDb(tenantId = DEFAULT_TENANT_SLUG) {
   const sb = getSupabaseClient();
   if (!sb) throw new Error('Database belum terkonfigurasi.');
-  const { data, error } = await sb.from('admin_config').select('wa_number').eq('id', 1).maybeSingle();
+  const { data, error } = await sb.from('admin_config').select('wa_number').eq('tenant_id', tenantId).maybeSingle();
   if (error || !data?.wa_number) throw new Error('Nomor WhatsApp belum terkonfigurasi.');
   return { wa_number: String(data.wa_number).trim() };
 }
 
-async function saveAppConfigToDb(waNumber) {
+async function saveAppConfigToDb(waNumber, tenantId = DEFAULT_TENANT_SLUG) {
   const sb = getSupabaseClient();
   if (!sb) throw new Error('Database belum terkonfigurasi.');
-  const { data: existing, error: findErr } = await sb.from('admin_config').select('id').eq('id', 1).maybeSingle();
+  const { data: existing, error: findErr } = await sb.from('admin_config').select('id').eq('tenant_id', tenantId).maybeSingle();
   if (findErr) throw findErr;
   const query = existing
-    ? sb.from('admin_config').update({ wa_number: waNumber, updated_at: new Date().toISOString() }).eq('id', 1)
-    : sb.from('admin_config').insert([{ id: 1, wa_number: waNumber, updated_at: new Date().toISOString() }]);
+    ? sb.from('admin_config').update({ wa_number: waNumber, updated_at: new Date().toISOString() }).eq('tenant_id', tenantId)
+    : sb.from('admin_config').insert([{ tenant_id: tenantId, wa_number: waNumber, updated_at: new Date().toISOString() }]);
   const { data, error } = await query.select('wa_number');
   if (error) throw error;
   return data?.[0] || { wa_number: waNumber };
@@ -266,11 +282,13 @@ function storagePathFromImageValue(value) {
   else if (value.includes('/freelancer-images/')) path = value.split('/freelancer-images/')[1].split('?')[0];
   else return null;
   try { path = decodeURIComponent(path); } catch { return null; }
-  return /^freelancer-[a-f0-9]{32}\.(jpg|png|webp)$/.test(path) ? path : null;
+  return /^([a-z0-9][a-z0-9-]{1,62}\/)?freelancer-[a-f0-9]{32}\.(jpg|png|webp)$/.test(path) ? path : null;
 }
-async function signedImageUrl(sb, value) {
+async function signedImageUrl(sb, value, tenantId = DEFAULT_TENANT_SLUG) {
   const path = storagePathFromImageValue(value);
   if (!path || !sb) return value;
+  const pathTenant = path.includes('/') ? path.split('/')[0] : DEFAULT_TENANT_SLUG;
+  if (pathTenant !== normalizeTenantSlug(tenantId)) return null;
   const {data,error} = await sb.storage.from('freelancer-images').createSignedUrl(path, 3600);
   return error ? value : (data?.signedUrl || value);
 }
@@ -281,13 +299,17 @@ async function signFreelancerImages(sb, rows) {
     let images = row.images;
     if (typeof images === 'string') { try { images = JSON.parse(images); } catch { images = [images]; } }
     if (!Array.isArray(images)) return row;
-    return {...row, images: await Promise.all(images.map(v => signedImageUrl(sb,v)))};
+    return {...row, images: (await Promise.all(images.map(v => signedImageUrl(sb,v,row.tenant_id || DEFAULT_TENANT_SLUG)))).filter(Boolean)};
   }));
 }
-async function uploadImageToSupabaseStorage(base64Data, sb, preferredName = '') {
+async function uploadImageToSupabaseStorage(base64Data, sb, preferredName = '', tenantId = DEFAULT_TENANT_SLUG) {
   if (!base64Data || typeof base64Data !== 'string') return null;
   const existingPath = storagePathFromImageValue(base64Data);
-  if (existingPath) return `storage://freelancer-images/${existingPath}`;
+  if (existingPath) {
+    const pathTenant = existingPath.includes('/') ? existingPath.split('/')[0] : DEFAULT_TENANT_SLUG;
+    if (pathTenant !== normalizeTenantSlug(tenantId)) throw new Error('Foto berasal dari tenant lain.');
+    return `storage://freelancer-images/${existingPath}`;
+  }
   if (base64Data.startsWith('https://')) return base64Data;
   if (!base64Data.startsWith('data:image/')) throw new Error('Format gambar tidak didukung.');
   await ensureFreelancerImagesBucket(sb);
@@ -297,14 +319,14 @@ async function uploadImageToSupabaseStorage(base64Data, sb, preferredName = '') 
   if (!buffer.length || buffer.length > 5 * 1024 * 1024) throw new Error('Ukuran gambar maksimal 5 MB.');
   const detected = detectImageType(buffer);
   if (!detected || detected.mime !== `image/${matches[1]}`) throw new Error('Isi file bukan gambar JPEG, PNG, atau WebP yang valid.');
-  const uniqueFilename = `freelancer-${crypto.randomBytes(16).toString('hex')}.${detected.ext}`;
+  const uniqueFilename = `${normalizeTenantSlug(tenantId)}/freelancer-${crypto.randomBytes(16).toString('hex')}.${detected.ext}`;
   const {error} = await sb.storage.from('freelancer-images').upload(uniqueFilename, buffer, {contentType:detected.mime, upsert:false});
   if (error) throw error;
   return `storage://freelancer-images/${uniqueFilename}`;
 }
 
 // Helper untuk memastikan semua gambar freelancer disimpan sebagai URL Supabase Storage, bukan Base64
-async function processFreelancerImagesForStorage(images, sb) {
+async function processFreelancerImagesForStorage(images, sb, tenantId = DEFAULT_TENANT_SLUG) {
   if (!images || !sb) return images;
   let imgArray = [];
   if (typeof images === 'string') {
@@ -324,13 +346,15 @@ async function processFreelancerImagesForStorage(images, sb) {
     if (typeof item === 'string') {
       if (item.startsWith('data:image/')) {
         try {
-          const uploadedUrl = await uploadImageToSupabaseStorage(item, sb);
+          const uploadedUrl = await uploadImageToSupabaseStorage(item, sb, '', tenantId);
           if (uploadedUrl) finalUrls.push(uploadedUrl);
         } catch (err) {
           console.warn('[STORAGE] Gagal konversi base64 ke Storage URL:', err.message);
         }
       } else if (storagePathFromImageValue(item)) {
-        finalUrls.push(`storage://freelancer-images/${storagePathFromImageValue(item)}`);
+        const path = storagePathFromImageValue(item);
+        const pathTenant = path.includes('/') ? path.split('/')[0] : DEFAULT_TENANT_SLUG;
+        if (pathTenant === normalizeTenantSlug(tenantId)) finalUrls.push(`storage://freelancer-images/${path}`);
       } else if (item.startsWith('https://')) {
         finalUrls.push(item);
       }
@@ -493,6 +517,7 @@ function generateSessionToken(adminData) {
     email: adminData.email || '',
     name: adminData.name || adminData.username || '',
     role: adminData.role,
+    tenant_id: normalizeTenantSlug(adminData.tenant_id),
     session_version: Number(adminData.session_version || 1),
     purpose: config.purpose,
     aud: config.audience,
@@ -523,6 +548,7 @@ function verifyServerSessionToken(token) {
     email: payload.email,
     name: payload.name,
     role: payload.role,
+    tenant_id: payload.tenant_id ? normalizeTenantSlug(payload.tenant_id) : null,
     session_version: Number(payload.session_version || 1)
   };
   return user;
@@ -539,6 +565,7 @@ function generateMemberSessionToken(memberData) {
     username: memberData.username || '',
     name: memberData.name || memberData.username || '',
     email: String(memberData.email || '').trim().toLowerCase(),
+    tenant_id: normalizeTenantSlug(memberData.tenant_id),
     session_version: Number(memberData.session_version || 1),
     role: config.role,
     purpose: config.purpose,
@@ -560,6 +587,7 @@ function verifyMemberSessionToken(token) {
     username: payload.username,
     name: payload.name,
     email: payload.email || '',
+    tenant_id: payload.tenant_id ? normalizeTenantSlug(payload.tenant_id) : null,
     session_version: Number(payload.session_version || 1),
     role: payload.role
   };
@@ -585,7 +613,7 @@ async function verifyMemberAuth(req) {
   try {
     const { data, error } = await sb
       .from('members')
-      .select('id, username, name, email, is_active, session_version, created_at')
+      .select('id, username, name, email, is_active, session_version, created_at, tenant_id')
       .eq('id', sessionUser.id);
 
     if (error || !Array.isArray(data)) return null;
@@ -597,7 +625,7 @@ async function verifyMemberAuth(req) {
         String(sessionUser.username || '').trim().toLowerCase();
       const sameSessionVersion =
         Number(member.session_version || 1) === Number(sessionUser.session_version || 1);
-      return sameId && sameUsername && sameSessionVersion && member.is_active === true;
+      return sameId && sameUsername && sameSessionVersion && member.is_active === true && (!sessionUser.tenant_id || normalizeTenantSlug(member.tenant_id) === sessionUser.tenant_id);
     });
 
     if (!foundMember) return null;
@@ -610,6 +638,7 @@ async function verifyMemberAuth(req) {
         name: foundMember.name || foundMember.username,
         email: String(foundMember.email || '').trim().toLowerCase(),
         is_active: true,
+        tenant_id: normalizeTenantSlug(foundMember.tenant_id),
         created_at: foundMember.created_at,
         role: 'member'
       }
@@ -647,7 +676,7 @@ function clearSessionCookies(res) {
 async function auditLog(req, actor, action, targetType, targetId, result='success') {
   try {
     const sb=getSupabaseClient(); if(!sb) return;
-    await sb.from('security_audit_log').insert([{actor_id:String(actor?.id||''),actor_username:actor?.username||'',actor_role:actor?.role||'',action,target_type:targetType,target_id:String(targetId||''),result,ip_address:String(req.ip||''),user_agent:String(req.headers['user-agent']||'').slice(0,500)}]);
+    await sb.from('security_audit_log').insert([{tenant_id:normalizeTenantSlug(actor?.tenant_id),actor_id:String(actor?.id||''),actor_username:actor?.username||'',actor_role:actor?.role||'',action,target_type:targetType,target_id:String(targetId||''),result,ip_address:String(req.ip||''),user_agent:String(req.headers['user-agent']||'').slice(0,500)}]);
   } catch {}
 }
 
@@ -672,12 +701,12 @@ async function verifyAdminAuth(req) {
   try {
     let { data: adminRows, error: dbError } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, session_version, must_change_password')
+      .select('id, username, email, name, role, is_active, session_version, must_change_password, tenant_id')
       .eq('id', sessionUser.id);
     if (dbError && /must_change_password/i.test(dbError.message || '')) {
       ({ data: adminRows, error: dbError } = await sb
         .from('admins')
-        .select('id, username, email, name, role, is_active, session_version')
+        .select('id, username, email, name, role, is_active, session_version, tenant_id')
         .eq('id', sessionUser.id));
     }
 
@@ -689,6 +718,7 @@ async function verifyAdminAuth(req) {
         String(sessionUser.username || '').trim().toLowerCase() &&
       admin.role === sessionUser.role &&
       admin.is_active === true &&
+      (!sessionUser.tenant_id || normalizeTenantSlug(admin.tenant_id) === sessionUser.tenant_id) &&
       Number(admin.session_version || 1) === Number(sessionUser.session_version || 1)
     );
 
@@ -704,6 +734,8 @@ async function verifyAdminAuth(req) {
         username: matchedAdmin.username || '',
         name: matchedAdmin.name || matchedAdmin.username || '',
         role: matchedAdmin.role,
+        tenant_id: normalizeTenantSlug(matchedAdmin.tenant_id),
+        is_owner: matchedAdmin.role === 'super_admin' && normalizeTenantSlug(matchedAdmin.tenant_id) === DEFAULT_TENANT_SLUG,
         is_active: true,
         session_version: Number(matchedAdmin.session_version || 1),
         must_change_password: matchedAdmin.must_change_password === true
@@ -732,6 +764,11 @@ async function requireAdminAuth(req, res, { superOnly = false, allowMustChangePa
   return auth;
 }
 
+function targetTenantForRequest(req, auth) {
+  const requested = req.query?.tenant_id || req.query?.tenant || req.body?.tenant_id || req.body?.tenant_slug;
+  const active = parseCookies(req).prossindo_active_tenant;
+  return resolveTargetTenant(auth, requested, active);
+}
 function rejectMustChangePassword(auth, res) {
   if (!auth?.mustChangePassword) return false;
   res.status(403).json({ success: false, code: 'MUST_CHANGE_PASSWORD', message: 'Ganti password sementara terlebih dahulu sebelum memakai dashboard.' });
@@ -742,7 +779,6 @@ function rejectMustChangePassword(auth, res) {
 // Fondasi SaaS: satu deployment saat ini melayani tenant dari TENANT_SLUG
 // (default pross-indo). Data lama diberi tenant_id; isolasi query penuh
 // diaktifkan bertahap. Lisensi tenant induk aktif tanpa kedaluwarsa.
-export const DEFAULT_TENANT_SLUG = 'pross-indo';
 export function evaluateLicenseStatus({ tenant, license, subscription } = {}, now = Date.now()) {
   if (!tenant || tenant.status === 'disabled' || !license || license.status === 'disabled' ||
       ['disabled', 'canceled'].includes(subscription?.status)) {
@@ -766,10 +802,11 @@ export function evaluateLicenseStatus({ tenant, license, subscription } = {}, no
   };
 }
 
-let licenseStatusCache = null;
-async function getCurrentLicenseStatus() {
-  if (licenseStatusCache && Date.now() - licenseStatusCache.at < 30000) return licenseStatusCache.value;
-  const tenantSlug = String(process.env.TENANT_SLUG || DEFAULT_TENANT_SLUG).trim().toLowerCase();
+const licenseStatusCache = new Map();
+async function getLicenseStatusForTenant(tenantSlugInput = DEFAULT_TENANT_SLUG) {
+  const tenantSlug = normalizeTenantSlug(tenantSlugInput);
+  const cached = licenseStatusCache.get(tenantSlug);
+  if (cached && Date.now() - cached.at < 30000) return cached.value;
   const sb = getSupabaseClient();
   if (!sb) return { status: 'active', canUse: true, tenantSlug, plan: 'legacy', expiresAt: null, graceEndsAt: null, legacy: true };
   const [tenantRes, licenseRes, subRes] = await Promise.all([
@@ -779,23 +816,28 @@ async function getCurrentLicenseStatus() {
   ]);
   const error = tenantRes.error || licenseRes.error || subRes.error;
   if (error) {
-    // Sebelum migrasi SaaS dijalankan, PROSS INDO existing tetap berjalan.
     if (/tenants|licenses|subscriptions|does not exist|schema cache|PGRST205/i.test(error.message || '')) {
       return { status: 'active', canUse: true, tenantSlug, plan: 'legacy', expiresAt: null, graceEndsAt: null, legacy: true };
     }
     return { status: 'disabled', canUse: false, tenantSlug, plan: null, expiresAt: null, graceEndsAt: null };
   }
   const value = evaluateLicenseStatus({ tenant: tenantRes.data, license: licenseRes.data, subscription: subRes.data });
-  licenseStatusCache = { at: Date.now(), value };
+  licenseStatusCache.set(tenantSlug, { at: Date.now(), value });
   return value;
+}
+async function getCurrentLicenseStatus(req, auth) {
+  const tenantSlug = auth ? targetTenantForRequest(req, auth) : DEFAULT_TENANT_SLUG;
+  return getLicenseStatusForTenant(tenantSlug);
 }
 
 app.use(async (req, res, next) => {
   if (!req.path.startsWith('/api/')) return next();
-  const exempt = ['/api/health', '/api/keepalive', '/api/auth/verify', '/api/auth/logout', '/api/admin/login', '/api/admin/me/credentials', '/api/license/status'];
+  const exempt = ['/api/health', '/api/keepalive', '/api/auth/verify', '/api/auth/logout', '/api/admin/login', '/api/member/login-request', '/api/member/login-request/status', '/api/admin/me/credentials', '/api/license/status'];
   if (exempt.includes(req.path) || req.path.startsWith('/api/owner/')) return next();
   if (!extractAuthToken(req)) return next();
-  const license = await getCurrentLicenseStatus();
+  const auth = await verifyAnyAuth(req);
+  if (!auth || isPlatformOwnerAuth(auth)) return next();
+  const license = await getLicenseStatusForTenant(auth.user.tenant_id);
   if (!license.canUse) {
     return res.status(402).json({ success: false, code: 'LICENSE_EXPIRED', message: 'Langganan tenant berakhir. Hubungi pemilik lisensi untuk perpanjangan.', license });
   }
@@ -805,19 +847,31 @@ app.use(async (req, res, next) => {
 app.get('/api/license/status', sensitiveLimiter, async (req, res) => {
   const auth = await verifyAnyAuth(req);
   if (!auth) return res.status(401).json({ success: false, message: 'Sesi aktif diperlukan.' });
-  return res.json({ success: true, license: await getCurrentLicenseStatus() });
+  return res.json({ success: true, license: await getCurrentLicenseStatus(req, auth), tenant_id: targetTenantForRequest(req, auth), is_owner: isPlatformOwnerAuth(auth) });
 });
 
 async function requirePlatformOwner(req, res) {
   const auth = await requireAdminAuth(req, res, { superOnly: true });
   if (!auth) return null;
-  const license = await getCurrentLicenseStatus();
-  if (!license.isPlatformOwner) {
-    res.status(403).json({ success: false, message: 'Panel pemilik lisensi hanya untuk SuperAdmin tenant induk.' });
+  if (!isPlatformOwnerAuth(auth)) {
+    res.status(403).json({ success: false, message: 'Panel pemilik lisensi hanya untuk SuperAdmin Owner platform.' });
     return null;
   }
   return auth;
 }
+
+app.post('/api/owner/active-tenant', mutationLimiter, async (req, res) => {
+  const auth = await requirePlatformOwner(req, res);
+  if (!auth) return;
+  const tenantSlug = normalizeTenantSlug(req.body?.tenant_id || req.body?.tenant_slug, '');
+  if (!tenantSlug) return res.status(400).json({ success: false, message: 'Tenant tidak valid.' });
+  const sb = getSupabaseClient();
+  const { data: tenant, error } = await sb.from('tenants').select('slug').eq('slug', tenantSlug).maybeSingle();
+  if (error || !tenant) return res.status(404).json({ success: false, message: 'Tenant tidak ditemukan.' });
+  res.append('Set-Cookie', `prossindo_active_tenant=${encodeURIComponent(tenantSlug)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${24*60*60}${IS_PRODUCTION ? '; Secure' : ''}`);
+  await auditLog(req, { ...auth.user, role: auth.role, tenant_id: tenantSlug }, 'owner.active_tenant', 'tenant', tenantSlug);
+  return res.json({ success: true, tenant_id: tenantSlug, message: 'Tenant aktif dipilih.' });
+});
 
 app.get('/api/owner/licenses', sensitiveLimiter, async (req, res) => {
   const auth = await requirePlatformOwner(req, res);
@@ -858,9 +912,27 @@ app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
     .select('id').single();
   if (licenseError) return res.status(503).json({ success: false, message: 'Tenant dibuat tetapi lisensi gagal; periksa panel pemilik.' });
   await sb.from('subscriptions').insert([{ tenant_slug: slug, license_id: license.id, plan, status: 'active', current_period_end: expiresAt }]);
-  licenseStatusCache = null;
-  await auditLog(req, { ...auth.user, role: auth.role }, 'license.create', 'tenant', slug);
-  return res.status(201).json({ success: true, message: 'Tenant dan lisensi dibuat.', tenant: { slug, name, plan, expiresAt, graceDays } });
+  let createdAdmin = null;
+  if (req.body?.admin_username || req.body?.admin_password) {
+    const adminUsername = normalizeUsername(req.body.admin_username);
+    const adminName = String(req.body.admin_name || adminUsername || '').trim().slice(0, 100);
+    const adminEmail = normalizeOptionalEmail(req.body.admin_email);
+    const passwordError = !adminUsername ? 'Username admin pelanggan tidak valid.' : validateStrongPassword(req.body.admin_password, adminUsername);
+    if (passwordError || !adminName || adminEmail === undefined) {
+      return res.status(400).json({ success: false, message: passwordError || 'Data admin pelanggan tidak valid. Tenant dan lisensi sudah dibuat.' });
+    }
+    const { data: adminRows, error: adminError } = await sb.from('admins').insert([{
+      tenant_id: slug, username: adminUsername, email: adminEmail, name: adminName,
+      password_hash: await bcrypt.hash(req.body.admin_password, 12), role: 'admin',
+      is_active: true, session_version: 1, failed_login_count: 0, locked_until: null,
+      must_change_password: true
+    }]).select('id, username, tenant_id, role');
+    if (adminError) return res.status(409).json({ success: false, message: 'Tenant dan lisensi dibuat, tetapi admin pelanggan gagal dibuat.' });
+    createdAdmin = adminRows?.[0] || null;
+  }
+  licenseStatusCache.clear();
+  await auditLog(req, { ...auth.user, role: auth.role, tenant_id: slug }, 'license.create', 'tenant', slug);
+  return res.status(201).json({ success: true, message: createdAdmin ? 'Tenant, lisensi, dan admin pelanggan dibuat.' : 'Tenant dan lisensi dibuat.', tenant: { slug, name, plan, expiresAt, graceDays }, admin: createdAdmin });
 });
 
 app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req, res) => {
@@ -890,8 +962,8 @@ app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req,
     updated_at: new Date().toISOString()
   }).eq('license_id', license.id);
   await sb.from('tenants').update({ status: action === 'disable' ? 'disabled' : 'active', updated_at: new Date().toISOString() }).eq('slug', tenantSlug);
-  licenseStatusCache = null;
-  await auditLog(req, { ...auth.user, role: auth.role }, `license.${action}`, 'tenant', tenantSlug);
+  licenseStatusCache.clear();
+  await auditLog(req, { ...auth.user, role: auth.role, tenant_id: tenantSlug }, `license.${action}`, 'tenant', tenantSlug);
   return res.json({ success: true, message: action === 'extend' ? 'Lisensi diperpanjang.' : action === 'disable' ? 'Lisensi dinonaktifkan.' : 'Lisensi diaktifkan.' });
 });
 
@@ -955,21 +1027,21 @@ export function validatePushSubscription(subscription) {
   return { endpoint, p256dh, auth };
 }
 
-async function sendPushToAdmins(payload) {
+async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG) {
   try {
     const config = getPushConfig();
     const sb = getSupabaseClient();
     if (!config.publicKey || !config.privateKey || !sb) return { sent: 0, skipped: true };
     webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
     const [{ data: admins, error: adminError }, { data: subscriptions, error: subError }] = await Promise.all([
-      sb.from('admins').select('id').eq('is_active', true).in('role', ['admin', 'super_admin']),
-      sb.from('push_subscriptions').select('id, admin_id, endpoint, p256dh, auth')
+      sb.from('admins').select('id, tenant_id, role').eq('is_active', true).in('role', ['admin', 'super_admin']),
+      sb.from('push_subscriptions').select('id, admin_id, tenant_id, endpoint, p256dh, auth')
     ]);
     if (adminError || subError || !Array.isArray(admins) || !Array.isArray(subscriptions)) return { sent: 0, skipped: true };
-    const activeAdminIds = new Set(admins.map((admin) => String(admin.id)));
+    const activeAdminIds = new Set(admins.filter((admin) => normalizeTenantSlug(admin.tenant_id) === normalizeTenantSlug(tenantId) || (admin.role === 'super_admin' && normalizeTenantSlug(admin.tenant_id) === DEFAULT_TENANT_SLUG)).map((admin) => String(admin.id)));
     let sent = 0;
     await Promise.all(subscriptions
-      .filter((sub) => activeAdminIds.has(String(sub.admin_id)))
+      .filter((sub) => activeAdminIds.has(String(sub.admin_id)) && (normalizeTenantSlug(sub.tenant_id) === normalizeTenantSlug(tenantId) || normalizeTenantSlug(sub.tenant_id) === DEFAULT_TENANT_SLUG))
       .map(async (sub) => {
         try {
           await webPush.sendNotification(
@@ -1005,6 +1077,7 @@ app.post('/api/push/subscribe', mutationLimiter, async (req, res) => {
   const sb = getSupabaseClient();
   if (!sb) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat diaktifkan.' });
   const { error } = await sb.from('push_subscriptions').upsert([{
+    tenant_id: normalizeTenantSlug(auth.user.tenant_id),
     admin_id: String(auth.user.id),
     endpoint: subscription.endpoint,
     p256dh: subscription.p256dh,
@@ -1038,7 +1111,7 @@ app.post('/api/push/test', mutationLimiter, async (req, res) => {
     body: 'Notifikasi uji berhasil. Dashboard siap menerima pemberitahuan.',
     tag: 'prossindo-test',
     url: '/?dashboard=approval'
-  });
+  }, targetTenantForRequest(req, auth));
   if (result.skipped) return res.status(503).json({ success: false, message: 'Push belum terkonfigurasi atau belum ada langganan aktif.' });
   return res.json({ success: true, sent: result.sent, message: 'Notifikasi uji dikirim.' });
 });
@@ -1108,17 +1181,12 @@ export function maskMemberRowsForRole(data, role) {
   return Array.isArray(data) ? data.map(mask) : mask(data);
 }
 
-export function canDeleteDbTable(role, table) {
-  if (role === 'super_admin') return ['freelancers', 'wa_leads', 'members'].includes(table);
-  return false;
+export function canDeleteDbTable(role, table, isTenantManager = role === 'super_admin') {
+  return isTenantManager && ['freelancers', 'wa_leads', 'members'].includes(table);
 }
 
-export function canPerformAdminUpdate(role, table, updateData = {}) {
-  if (role === 'super_admin') return true;
-  if (role !== 'admin') return false;
-  if (table === 'admin_config') return false;
-  if (table === 'members' && ('username' in updateData || 'email' in updateData)) return false;
-  return true;
+export function canPerformAdminUpdate(role, table, updateData = {}, isTenantManager = role === 'super_admin') {
+  return isTenantManager && ['admin', 'super_admin'].includes(role);
 }
 
 // Endpoint status sistem (kredensial Supabase terisolasi dan TIDAK dibocorkan ke client)
@@ -1135,7 +1203,7 @@ app.get('/api/config/wa', sensitiveLimiter, async (req, res) => {
   const auth = await verifyAnyAuth(req);
   if (!auth) return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi aktif diperlukan.' });
   try {
-    const cfg = await getAppConfigFromDb();
+    const cfg = await getAppConfigFromDb(targetTenantForRequest(req, auth));
     res.json({ wa_number: cfg.wa_number || '' });
   } catch (err) {
     console.error('Error fetching WA config from Supabase:', err.message || err);
@@ -1150,8 +1218,9 @@ app.post('/api/config/wa', mutationLimiter, async (req, res) => {
   if (!adminAuth) {
     return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi admin aktif diperlukan.' });
   }
-  if (!canPerformAdminUpdate(adminAuth.role, 'admin_config', { wa_number: true })) {
-    return res.status(403).json({ success: false, message: 'Nomor WhatsApp penerima lead hanya dapat diubah SuperAdmin.' });
+  const tenantId = targetTenantForRequest(req, adminAuth);
+  if (!canPerformAdminUpdate(adminAuth.role, 'admin_config', { wa_number: true }, true)) {
+    return res.status(403).json({ success: false, message: 'Nomor WhatsApp hanya dapat diubah pengelola tenant.' });
   }
 
   const { wa_number } = req.body || {};
@@ -1165,8 +1234,8 @@ app.post('/api/config/wa', mutationLimiter, async (req, res) => {
   }
 
   try {
-    await saveAppConfigToDb(clean);
-    await auditLog(req, {...adminAuth.user, role: adminAuth.role}, 'admin_config.wa.update', 'admin_config', 1);
+    await saveAppConfigToDb(clean, tenantId);
+    await auditLog(req, {...adminAuth.user, role: adminAuth.role, tenant_id: tenantId}, 'admin_config.wa.update', 'admin_config', tenantId);
     res.json({ success: true, wa_number: clean });
   } catch (err) {
     console.error('Error saat menyimpan nomor WhatsApp ke tabel admin_config:', err.message || err);
@@ -1195,12 +1264,12 @@ app.post('/api/auth/verify', sensitiveLimiter, async (req, res) => {
 
     const adminAuth = await verifyAdminAuth(req);
     if (adminAuth && isAdminRole(adminAuth.role)) {
-      return res.json({ authenticated: true, role: adminAuth.role, user: adminAuth.user, license: await getCurrentLicenseStatus() });
+      return res.json({ authenticated: true, role: adminAuth.role, user: { ...adminAuth.user, active_tenant_id: targetTenantForRequest(req, adminAuth) }, license: await getCurrentLicenseStatus(req, adminAuth) });
     }
 
     const memberAuth = await verifyMemberAuth(req);
     if (memberAuth && memberAuth.role === 'member') {
-      return res.json({ authenticated: true, role: 'member', user: memberAuth.user, license: await getCurrentLicenseStatus() });
+      return res.json({ authenticated: true, role: 'member', user: memberAuth.user, license: await getCurrentLicenseStatus(req, memberAuth) });
     }
 
     return res.status(401).json({
@@ -1218,16 +1287,17 @@ app.post('/api/auth/logout', sensitiveLimiter, async (req,res)=>{
   if (auth && sb) {
     const table=auth.role==='member'?'members':'admins';
     const {data}=await sb.from(table).select('id,session_version').eq('id',auth.user.id);
-    if (data?.[0]) await sb.from(table).update({session_version:Number(data[0].session_version||1)+1}).eq('id',auth.user.id).eq('session_version',Number(data[0].session_version||1));
+    if (data?.[0]) await sb.from(table).update({session_version:Number(data[0].session_version||1)+1}).eq('id',auth.user.id).eq('tenant_id',auth.user.tenant_id).eq('session_version',Number(data[0].session_version||1));
     await auditLog(req,{...auth.user,role:auth.role},'auth.logout',table,auth.user.id);
   }
   clearSessionCookies(res);
+  res.append('Set-Cookie', `prossindo_active_tenant=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${IS_PRODUCTION ? '; Secure' : ''}`);
   return res.json({success:true,message:'Sesi telah dicabut.'});
 });
 
 // Daftar admin hanya untuk SuperAdmin.
 app.get('/api/admin/list', sensitiveLimiter, async (req, res) => {
-  const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+  const adminAuth = await requirePlatformOwner(req, res);
   if (!adminAuth) return;
 
   const sb = getSupabaseClient();
@@ -1238,7 +1308,7 @@ app.get('/api/admin/list', sensitiveLimiter, async (req, res) => {
   try {
     const { data: dbAdmins, error } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, created_at')
+      .select('id, username, email, name, role, is_active, created_at, tenant_id')
       .order('id', { ascending: true });
 
     if (error) {
@@ -1253,6 +1323,7 @@ app.get('/api/admin/list', sensitiveLimiter, async (req, res) => {
       name: a.name || a.username || '',
       role: a.role || '',
       is_active: a.is_active === true,
+      tenant_id: a.tenant_id || DEFAULT_TENANT_SLUG,
       createdAt: a.created_at || null
     }));
 
@@ -1274,18 +1345,20 @@ export function sanitizeAuditLogRow(row = {}) {
     action: clean(row.action),
     target_type: clean(row.target_type),
     target_id: clean(row.target_id),
+    tenant_id: clean(row.tenant_id),
     result: clean(row.result, 30) || 'success'
   };
 }
 
 app.get('/api/admin/audit-log', sensitiveLimiter, async (req, res) => {
-  const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+  const adminAuth = await requireAdminAuth(req, res);
   if (!adminAuth) return;
   const sb = getSupabaseClient();
   if (!sb) return res.status(503).json({ success: false, message: 'Riwayat tindakan belum dapat dimuat.' });
   const { data, error } = await sb
     .from('security_audit_log')
-    .select('id, created_at, actor_username, actor_role, action, target_type, target_id, result')
+    .select('id, created_at, actor_username, actor_role, action, target_type, target_id, result, tenant_id')
+    .eq('tenant_id', targetTenantForRequest(req, adminAuth))
     .order('created_at', { ascending: false })
     .limit(100);
   if (error) return res.status(503).json({ success: false, message: 'Riwayat tindakan belum dapat dimuat.' });
@@ -1296,10 +1369,11 @@ app.get('/api/admin/audit-log', sensitiveLimiter, async (req, res) => {
 // sinkronisasi Supabase Auth; login admin memakai username + bcrypt.
 app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
   try {
-    const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+    const adminAuth = await requirePlatformOwner(req, res);
     if (!adminAuth) return;
 
     const { email, password, name, username } = req.body || {};
+    const tenantId = normalizeTenantSlug(req.body?.tenant_id || req.body?.tenant_slug, '');
     const cleanUsername = normalizeUsername(username);
     const cleanName = typeof name === 'string' ? name.trim() : '';
     const cleanEmail = normalizeOptionalEmail(email);
@@ -1318,14 +1392,18 @@ app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
       return res.status(400).json({ success: false, message: passwordError });
     }
 
+    if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant admin pelanggan wajib dipilih.' });
     const sb = getSupabaseClient();
     if (!sb) {
       return res.status(503).json({ success: false, message: 'Layanan autentikasi belum terkonfigurasi.' });
     }
+    const { data: tenantRow, error: tenantError } = await sb.from('tenants').select('slug').eq('slug', tenantId).maybeSingle();
+    if (tenantError || !tenantRow) return res.status(400).json({ success: false, message: 'Tenant admin pelanggan tidak ditemukan.' });
 
     const { data: existingDbAdmins, error: existingError } = await sb
       .from('admins')
-      .select('id, username, email');
+      .select('id, username, email, tenant_id')
+      .eq('tenant_id', tenantId);
 
     if (existingError || !Array.isArray(existingDbAdmins)) {
       console.error('[AUTH] Gagal memeriksa duplikasi admin:', existingError?.message);
@@ -1348,18 +1426,20 @@ app.post('/api/admin/create-admin', mutationLimiter, async (req, res) => {
     const { data: inserted, error: insErr } = await sb
       .from('admins')
       .insert([{
+        tenant_id: tenantId,
         username: cleanUsername,
         email: cleanEmail,
         name: cleanName,
         password_hash: bcryptPasswordHash,
         role: 'admin',
+        tenant_id: tenantId,
         is_active: true,
         session_version: 1,
         failed_login_count: 0,
         locked_until: null,
         must_change_password: true
       }])
-      .select('id, username, email, name, role, is_active, created_at, must_change_password');
+      .select('id, username, email, name, role, is_active, created_at, must_change_password, tenant_id');
 
     if (insErr && /must_change_password/i.test(insErr.message || '')) {
       return res.status(503).json({ success: false, message: 'Fitur wajib ganti password belum aktif di database. Jalankan migrasi D-016 sebelum membuat admin baru.' });
@@ -1440,7 +1520,8 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
 
     const { data: adminRows, error: queryError } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, session_version, password_hash');
+      .select('id, username, email, name, role, is_active, session_version, password_hash, tenant_id')
+      .eq('tenant_id', adminAuth.user.tenant_id);
 
     if (queryError || !Array.isArray(adminRows)) {
       return res.status(503).json({ success: false, message: 'Gagal memeriksa data admin.' });
@@ -1480,8 +1561,9 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
       .from('admins')
       .update(updateData)
       .eq('id', currentAdmin.id)
+      .eq('tenant_id', adminAuth.user.tenant_id)
       .eq('session_version', Number(currentAdmin.session_version || 1))
-      .select('id, username, email, name, role, is_active, session_version, must_change_password');
+      .select('id, username, email, name, role, is_active, session_version, must_change_password, tenant_id');
 
     if (updateError && /must_change_password/i.test(updateError.message || '')) {
       return res.status(503).json({ success: false, message: 'Fitur wajib ganti password belum aktif di database. Jalankan migrasi D-016.' });
@@ -1504,6 +1586,7 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
       email: updatedAdmin.email || '',
       name: updatedAdmin.name || updatedAdmin.username,
       role: updatedAdmin.role,
+      tenant_id: normalizeTenantSlug(updatedAdmin.tenant_id || adminAuth.user.tenant_id),
       is_active: true,
       session_version: Number(updatedAdmin.session_version || nextSessionVersion),
       must_change_password: false
@@ -1527,7 +1610,7 @@ app.post('/api/admin/me/credentials', mutationLimiter, async (req, res) => {
 // Hanya SuperAdmin dapat menonaktifkan/mengaktifkan admin.
 app.post('/api/admin/:id/status', mutationLimiter, async (req, res) => {
   try {
-    const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+    const adminAuth = await requirePlatformOwner(req, res);
     if (!adminAuth) return;
 
     const targetId = String(req.params.id || '').trim();
@@ -1546,7 +1629,7 @@ app.post('/api/admin/:id/status', mutationLimiter, async (req, res) => {
 
     const { data: adminRows, error: queryError } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, session_version');
+      .select('id, username, email, name, role, is_active, session_version, tenant_id');
 
     if (queryError || !Array.isArray(adminRows)) {
       return res.status(503).json({ success: false, message: 'Gagal memeriksa data admin.' });
@@ -1573,8 +1656,9 @@ app.post('/api/admin/:id/status', mutationLimiter, async (req, res) => {
         locked_until: null
       })
       .eq('id', targetAdmin.id)
+      .eq('tenant_id', targetAdmin.tenant_id || DEFAULT_TENANT_SLUG)
       .eq('session_version', Number(targetAdmin.session_version || 1))
-      .select('id, username, email, name, role, is_active');
+      .select('id, username, email, name, role, is_active, tenant_id');
 
     if (updateError || !Array.isArray(updatedRows) || updatedRows.length !== 1) {
       console.error('[AUTH] Gagal mengubah status admin:', updateError?.message || 'data kosong');
@@ -1597,6 +1681,7 @@ app.post('/api/admin/:id/status', mutationLimiter, async (req, res) => {
 async function handleAdminLogin(req, res) {
   try {
     const username = normalizeUsername(req.body?.username);
+    const tenantId = normalizeTenantSlug(req.body?.tenant_id || req.body?.tenant_slug);
     const password = req.body?.password;
 
     if (!username || !password || typeof password !== 'string' || password.length > 128) {
@@ -1618,12 +1703,14 @@ async function handleAdminLogin(req, res) {
 
     let { data: dbAdmins, error: queryErr } = await sb
       .from('admins')
-      .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until, must_change_password')
+      .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until, must_change_password, tenant_id')
+      .eq('tenant_id', tenantId)
       .ilike('username', escapeLikePattern(username));
     if (queryErr && /must_change_password/i.test(queryErr.message || '')) {
       ({ data: dbAdmins, error: queryErr } = await sb
         .from('admins')
-        .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until')
+        .select('id, username, email, name, role, is_active, session_version, password_hash, failed_login_count, locked_until, tenant_id')
+        .eq('tenant_id', tenantId)
         .ilike('username', escapeLikePattern(username)));
     }
 
@@ -1662,7 +1749,7 @@ async function handleAdminLogin(req, res) {
             failed_login_count: shouldLock ? 0 : failedCount,
             locked_until: shouldLock ? new Date(now + 15 * 60 * 1000).toISOString() : null
           })
-          .eq('id', foundDbAdmin.id);
+          .eq('id', foundDbAdmin.id).eq('tenant_id', tenantId);
       }
 
       return res.status(401).json({
@@ -1675,7 +1762,7 @@ async function handleAdminLogin(req, res) {
     await sb
       .from('admins')
       .update({ failed_login_count: 0, locked_until: null })
-      .eq('id', foundDbAdmin.id);
+      .eq('id', foundDbAdmin.id).eq('tenant_id', tenantId);
 
     const adminPayload = {
       id: foundDbAdmin.id,
@@ -1683,12 +1770,15 @@ async function handleAdminLogin(req, res) {
       email: foundDbAdmin.email || '',
       name: foundDbAdmin.name || foundDbAdmin.username,
       role: foundDbAdmin.role,
+      tenant_id: tenantId,
+      is_owner: foundDbAdmin.role === 'super_admin' && tenantId === DEFAULT_TENANT_SLUG,
       is_active: true,
       session_version: Number(foundDbAdmin.session_version || 1),
       must_change_password: foundDbAdmin.must_change_password === true
     };
     const token = generateSessionToken(adminPayload);
     setSessionCookie(res,'admin',token);
+    res.append('Set-Cookie', `prossindo_active_tenant=${encodeURIComponent(tenantId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${24*60*60}${IS_PRODUCTION ? '; Secure' : ''}`);
     return res.json({
       success: true,
       valid: true,
@@ -1729,10 +1819,11 @@ function createMemberLoginRequestProof() {
   };
 }
 
-async function findMemberByUsername(sb, username) {
+async function findMemberByUsername(sb, username, tenantId = DEFAULT_TENANT_SLUG) {
   const { data, error } = await sb
     .from('members')
-    .select('id, username, name, email, is_active, session_version, created_at')
+    .select('id, username, name, email, is_active, session_version, created_at, tenant_id')
+    .eq('tenant_id', tenantId)
     .ilike('username', escapeLikePattern(username));
 
   if (error) {
@@ -1761,6 +1852,9 @@ async function expireMemberLoginRequests(sb, filters = {}) {
   if (filters.deviceIdHash) {
     query = query.eq('device_id_hash', filters.deviceIdHash);
   }
+  if (filters.tenantId) {
+    query = query.eq('tenant_id', filters.tenantId);
+  }
   if (filters.expiredOnly) {
     query = query.lt('expires_at', new Date().toISOString());
   }
@@ -1774,6 +1868,7 @@ async function expireMemberLoginRequests(sb, filters = {}) {
 app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res) => {
   try {
     const username = normalizeUsername(req.body?.username);
+    const tenantId = normalizeTenantSlug(req.body?.tenant_id || req.body?.tenant_slug);
     const deviceId = typeof req.body?.device_id === 'string'
       ? req.body.device_id.trim()
       : '';
@@ -1795,7 +1890,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
 
     let member;
     try {
-      member = await findMemberByUsername(sb, username);
+      member = await findMemberByUsername(sb, username, tenantId);
     } catch (err) {
       console.error('[MEMBER LOGIN] Gagal memeriksa member:', err.cause?.message || err.message || err);
       return res.status(503).json({
@@ -1808,7 +1903,8 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
 
     // Username tidak ada/nonaktif menerima bentuk respons yang sama, tetapi
     // tidak dibuatkan antrean dashboard dan tidak akan pernah disetujui.
-    if (!member || member.is_active !== true) {
+    const tenantLicense = await getLicenseStatusForTenant(tenantId);
+    if (!member || member.is_active !== true || !tenantLicense.canUse) {
       return res.status(202).json({
         success: true,
         status: 'pending',
@@ -1820,10 +1916,11 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
     }
 
     const deviceIdHash = hashSecretValue(deviceId);
-    await expireMemberLoginRequests(sb, { expiredOnly: true });
+    await expireMemberLoginRequests(sb, { expiredOnly: true, tenantId });
     await expireMemberLoginRequests(sb, {
       memberId: member.id,
-      deviceIdHash
+      deviceIdHash,
+      tenantId
     });
 
     // Batasi antrean aktif per member agar username yang diketahui orang
@@ -1832,6 +1929,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       .from('member_login_requests')
       .select('id, created_at')
       .eq('member_id', String(member.id))
+      .eq('tenant_id', tenantId)
       .eq('status', 'pending')
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: true });
@@ -1849,7 +1947,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
     // dikedaluwarsakan hanya bila antrean benar-benar penuh.
     if (pendingRequests.length >= 5) {
       const oldestIds = pendingRequests.slice(0, pendingRequests.length - 4).map(r => r.id);
-      await sb.from('member_login_requests').update({status:'expired'}).in('id', oldestIds).eq('status','pending');
+      await sb.from('member_login_requests').update({status:'expired'}).in('id', oldestIds).eq('tenant_id', tenantId).eq('status','pending');
     }
 
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 160);
@@ -1857,6 +1955,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
     const { error: insertError } = await sb
       .from('member_login_requests')
       .insert([{
+        tenant_id: tenantId,
         member_id: String(member.id),
         username: member.username,
         request_token_hash: hashSecretValue(proof.requestToken),
@@ -1881,7 +1980,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       body: `Member @${member.username} menunggu persetujuan login.`,
       tag: 'prossindo-member-approval',
       url: '/?dashboard=approval'
-    });
+    }, tenantId);
     return res.status(202).json({
       success: true,
       status: 'pending',
@@ -1924,7 +2023,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
 
     const { data: requests, error } = await sb
       .from('member_login_requests')
-      .select('id, member_id, username, status, expires_at, created_at, device_id_hash')
+      .select('id, member_id, username, status, expires_at, created_at, device_id_hash, tenant_id')
       .eq('request_token_hash', hashSecretValue(requestToken))
       .limit(1);
 
@@ -1960,6 +2059,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
         .from('member_login_requests')
         .update({ status: 'expired' })
         .eq('id', request.id)
+        .eq('tenant_id', request.tenant_id || DEFAULT_TENANT_SLUG)
         .in('status', ['pending', 'approved']);
       return res.json({
         success: true,
@@ -2003,8 +2103,9 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
 
     const { data: members, error: memberError } = await sb
       .from('members')
-      .select('id, username, name, email, is_active, session_version, created_at')
-      .eq('id', request.member_id);
+      .select('id, username, name, email, is_active, session_version, created_at, tenant_id')
+      .eq('id', request.member_id)
+      .eq('tenant_id', request.tenant_id || DEFAULT_TENANT_SLUG);
 
     if (memberError || !Array.isArray(members)) {
       return res.status(503).json({
@@ -2026,6 +2127,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
         .from('member_login_requests')
         .update({ status: 'rejected', decided_at: new Date().toISOString() })
         .eq('id', request.id)
+        .eq('tenant_id', request.tenant_id || DEFAULT_TENANT_SLUG)
         .eq('status', 'approved');
       return res.json({
         success: true,
@@ -2038,6 +2140,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
       .from('member_login_requests')
       .update({ status: 'consumed', consumed_at: new Date().toISOString() })
       .eq('id', request.id)
+      .eq('tenant_id', request.tenant_id || DEFAULT_TENANT_SLUG)
       .eq('status', 'approved')
       .gt('expires_at', new Date().toISOString())
       .select('id');
@@ -2055,6 +2158,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
       username: member.username,
       name: member.name || member.username,
       email: member.email || '',
+      tenant_id: normalizeTenantSlug(member.tenant_id),
       is_active: true,
       created_at: member.created_at,
       role: 'member'
@@ -2086,7 +2190,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
 
 // Antrean dan keputusan persetujuan hanya SuperAdmin.
 app.get('/api/admin/member-login-requests', sensitiveLimiter, async (req, res) => {
-  const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+  const adminAuth = await requireAdminAuth(req, res);
   if (!adminAuth) return;
 
   const sb = getSupabaseClient();
@@ -2095,11 +2199,13 @@ app.get('/api/admin/member-login-requests', sensitiveLimiter, async (req, res) =
   }
 
   try {
-    await expireMemberLoginRequests(sb, { expiredOnly: true });
+    const tenantId = targetTenantForRequest(req, adminAuth);
+    await expireMemberLoginRequests(sb, { expiredOnly: true, tenantId });
 
     const { data: requests, error } = await sb
       .from('member_login_requests')
-      .select('id, member_id, username, matching_code, status, ip_address, user_agent, created_at, expires_at')
+      .select('id, member_id, username, matching_code, status, ip_address, user_agent, created_at, expires_at, tenant_id')
+      .eq('tenant_id', tenantId)
       .eq('status', 'pending')
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: true })
@@ -2115,7 +2221,8 @@ app.get('/api/admin/member-login-requests', sensitiveLimiter, async (req, res) =
     if (memberUsernames.length > 0) {
       const { data: memberRows, error: memberError } = await sb
         .from('members')
-        .select('id, username, name, is_active')
+        .select('id, username, name, is_active, tenant_id')
+        .eq('tenant_id', tenantId)
         .in('username', memberUsernames);
       if (memberError || !Array.isArray(memberRows)) {
         return res.status(500).json({ success: false, message: 'Gagal memuat data member antrean.' });
@@ -2151,8 +2258,9 @@ app.get('/api/admin/member-login-requests', sensitiveLimiter, async (req, res) =
 
 async function decideMemberLoginRequest(req, res, decision) {
   try {
-    const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+    const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
+    const tenantId = targetTenantForRequest(req, adminAuth);
 
     const requestId = String(req.params.id || '').trim();
     if (!/^[0-9a-fA-F-]{36}$/.test(requestId)) {
@@ -2166,8 +2274,9 @@ async function decideMemberLoginRequest(req, res, decision) {
 
     const { data: requests, error: queryError } = await sb
       .from('member_login_requests')
-      .select('id, member_id, username, status, expires_at')
+      .select('id, member_id, username, status, expires_at, tenant_id')
       .eq('id', requestId)
+      .eq('tenant_id', tenantId)
       .limit(1);
 
     if (queryError || !Array.isArray(requests) || requests.length !== 1) {
@@ -2181,6 +2290,7 @@ async function decideMemberLoginRequest(req, res, decision) {
           .from('member_login_requests')
           .update({ status: 'expired' })
           .eq('id', request.id)
+          .eq('tenant_id', tenantId)
           .eq('status', 'pending');
       }
       return res.status(409).json({ success: false, message: 'Permintaan masuk sudah tidak berlaku.' });
@@ -2189,8 +2299,9 @@ async function decideMemberLoginRequest(req, res, decision) {
     if (decision === 'approved') {
       const { data: members, error: memberError } = await sb
         .from('members')
-        .select('id, username, is_active')
-        .eq('id', request.member_id);
+        .select('id, username, is_active, tenant_id')
+        .eq('id', request.member_id)
+        .eq('tenant_id', tenantId);
 
       const member = Array.isArray(members)
         ? members.find(row =>
@@ -2214,6 +2325,7 @@ async function decideMemberLoginRequest(req, res, decision) {
         decided_by_admin_id: String(adminAuth.user.id)
       })
       .eq('id', request.id)
+      .eq('tenant_id', tenantId)
       .eq('status', 'pending')
       .gt('expires_at', new Date().toISOString())
       .select('id, status');
@@ -2222,7 +2334,7 @@ async function decideMemberLoginRequest(req, res, decision) {
       return res.status(409).json({ success: false, message: 'Permintaan masuk sudah diputuskan atau kedaluwarsa.' });
     }
 
-    await auditLog(req,{...adminAuth.user,role:adminAuth.role},`member.login.${decision}`,'member_login_request',request.id);
+    await auditLog(req,{...adminAuth.user,role:adminAuth.role,tenant_id:tenantId},`member.login.${decision}`,'member_login_request',request.id);
     return res.json({
       success: true,
       status: decision,
@@ -2261,7 +2373,7 @@ app.post('/api/admin/members/:id/revoke-sessions', mutationLimiter, async (req, 
 
     const { data: members, error: queryError } = await sb
       .from('members')
-      .select('id, username, session_version')
+      .select('id, username, session_version, tenant_id')
       .eq('id', memberId);
 
     if (queryError || !Array.isArray(members) || members.length !== 1) {
@@ -2269,10 +2381,12 @@ app.post('/api/admin/members/:id/revoke-sessions', mutationLimiter, async (req, 
     }
 
     const member = members[0];
+    if (!canAccessTenant(adminAuth, member.tenant_id)) return res.status(404).json({ success: false, message: 'Member tidak ditemukan.' });
     const { data: updatedRows, error: updateError } = await sb
       .from('members')
       .update({ session_version: Number(member.session_version || 1) + 1 })
       .eq('id', member.id)
+      .eq('tenant_id', member.tenant_id || DEFAULT_TENANT_SLUG)
       .eq('session_version', Number(member.session_version || 1))
       .select('id, username');
 
@@ -2280,7 +2394,7 @@ app.post('/api/admin/members/:id/revoke-sessions', mutationLimiter, async (req, 
       return res.status(409).json({ success: false, message: 'Sesi member berubah bersamaan. Coba lagi.' });
     }
 
-    await expireMemberLoginRequests(sb, { memberId: member.id });
+    await expireMemberLoginRequests(sb, { memberId: member.id, tenantId: member.tenant_id || DEFAULT_TENANT_SLUG });
 
     return res.json({ success: true, message: 'Semua sesi member telah dicabut.' });
   } catch (err) {
@@ -2308,7 +2422,7 @@ app.post('/api/admin/members/:id/status', mutationLimiter, async (req, res) => {
 
     const { data: members, error: queryError } = await sb
       .from('members')
-      .select('id, username, name, email, is_active, session_version, created_at')
+      .select('id, username, name, email, is_active, session_version, created_at, tenant_id')
       .eq('id', memberId);
 
     if (queryError || !Array.isArray(members) || members.length !== 1) {
@@ -2316,6 +2430,7 @@ app.post('/api/admin/members/:id/status', mutationLimiter, async (req, res) => {
     }
 
     const member = members[0];
+    if (!canAccessTenant(adminAuth, member.tenant_id)) return res.status(404).json({ success: false, message: 'Member tidak ditemukan.' });
     const { data: updatedRows, error: updateError } = await sb
       .from('members')
       .update({
@@ -2323,15 +2438,16 @@ app.post('/api/admin/members/:id/status', mutationLimiter, async (req, res) => {
         session_version: Number(member.session_version || 1) + 1
       })
       .eq('id', member.id)
+      .eq('tenant_id', member.tenant_id || DEFAULT_TENANT_SLUG)
       .eq('session_version', Number(member.session_version || 1))
-      .select('id, username, name, email, is_active, created_at');
+      .select('id, username, name, email, is_active, created_at, tenant_id');
 
     if (updateError || !Array.isArray(updatedRows) || updatedRows.length !== 1) {
       return res.status(409).json({ success: false, message: 'Status member berubah bersamaan. Coba lagi.' });
     }
 
     if (!isActive) {
-      await expireMemberLoginRequests(sb, { memberId: member.id });
+      await expireMemberLoginRequests(sb, { memberId: member.id, tenantId: member.tenant_id || DEFAULT_TENANT_SLUG });
     }
 
     return res.json({
@@ -2349,7 +2465,7 @@ app.post('/api/admin/members/:id/status', mutationLimiter, async (req, res) => {
 // terakhir dilindungi.
 app.delete('/api/admin/:id', mutationLimiter, async (req, res) => {
   try {
-    const adminAuth = await requireAdminAuth(req, res, { superOnly: true });
+    const adminAuth = await requirePlatformOwner(req, res);
     if (!adminAuth) return;
 
     const targetId = String(req.params.id || '').trim();
@@ -2367,7 +2483,7 @@ app.delete('/api/admin/:id', mutationLimiter, async (req, res) => {
 
     const { data: adminRows, error: queryError } = await sb
       .from('admins')
-      .select('id, username, role, is_active');
+      .select('id, username, role, is_active, tenant_id');
 
     if (queryError || !Array.isArray(adminRows)) {
       return res.status(503).json({ success: false, message: 'Gagal memeriksa data admin.' });
@@ -2387,6 +2503,7 @@ app.delete('/api/admin/:id', mutationLimiter, async (req, res) => {
       .from('admins')
       .delete()
       .eq('id', targetAdmin.id)
+      .eq('tenant_id', targetAdmin.tenant_id || DEFAULT_TENANT_SLUG)
       .select('id');
 
     if (deleteError || !Array.isArray(deletedRows) || deletedRows.length !== 1) {
@@ -2411,10 +2528,10 @@ app.post('/api/upload/freelancer-image', uploadLimiter, async (req,res)=>{
     const urls=[];
     for (const item of images) {
       const value=typeof item==='string'?item:item?.image;
-      const stored=await uploadImageToSupabaseStorage(value,sb,item?.name||'');
-      urls.push(await signedImageUrl(sb,stored));
+      const tenantId=targetTenantForRequest(req,auth); const stored=await uploadImageToSupabaseStorage(value,sb,item?.name||'',tenantId);
+      urls.push(await signedImageUrl(sb,stored,tenantId));
     }
-    await auditLog(req,{...auth.user,role:auth.role},'freelancer.image.upload','freelancer-images',urls.length);
+    await auditLog(req,{...auth.user,role:auth.role,tenant_id:targetTenantForRequest(req,auth)},'freelancer.image.upload','freelancer-images',urls.length);
     return res.json({success:true,urls});
   } catch(e) { return res.status(400).json({success:false,message:e.message||'Foto tidak valid.'}); }
 });
@@ -2426,7 +2543,7 @@ app.post('/api/upload/freelancer-image', uploadLimiter, async (req,res)=>{
 const DB_TABLE_RULES = {
   freelancers: {
     readAccess: 'member',
-    select: ['id', 'name', 'location', 'status', 'service', 'description', 'images', 'created_at', 'archived_at'],
+    select: ['id', 'name', 'location', 'status', 'service', 'description', 'images', 'created_at', 'archived_at', 'tenant_id'],
     order: ['id', 'name', 'location', 'status', 'service', 'created_at'],
     filter: ['id', 'name', 'location', 'status', 'service'],
     defaultLimit: 500,
@@ -2434,7 +2551,7 @@ const DB_TABLE_RULES = {
   },
   members: {
     readAccess: 'admin',
-    select: ['id', 'username', 'name', 'email', 'is_active', 'created_at', 'created_by_username', 'created_by_role'],
+    select: ['id', 'username', 'name', 'email', 'is_active', 'created_at', 'created_by_username', 'created_by_role', 'tenant_id'],
     order: ['id', 'username', 'name', 'email', 'is_active', 'created_at'],
     filter: ['id', 'username', 'name', 'email'],
     defaultLimit: 500,
@@ -2442,7 +2559,7 @@ const DB_TABLE_RULES = {
   },
   admin_config: {
     readAccess: 'admin',
-    select: ['id', 'wa_number'],
+    select: ['id', 'wa_number', 'tenant_id'],
     order: ['id'],
     filter: ['id'],
     defaultLimit: 10,
@@ -2450,7 +2567,7 @@ const DB_TABLE_RULES = {
   },
   admins: {
     readAccess: 'super_admin',
-    select: ['id', 'username', 'email', 'name', 'role', 'is_active'],
+    select: ['id', 'username', 'email', 'name', 'role', 'is_active', 'tenant_id'],
     order: ['id', 'username', 'email', 'name', 'role', 'is_active'],
     filter: ['id', 'username', 'email', 'role'],
     defaultLimit: 100,
@@ -2458,7 +2575,7 @@ const DB_TABLE_RULES = {
   },
   wa_leads: {
     readAccess: 'admin',
-    select: ['id', 'member_name', 'talent_name', 'service', 'reference', 'created_at', 'archived_at'],
+    select: ['id', 'member_name', 'talent_name', 'service', 'reference', 'created_at', 'archived_at', 'tenant_id'],
     order: ['id', 'member_name', 'talent_name', 'created_at'],
     filter: ['id', 'member_name', 'talent_name', 'service', 'reference'],
     defaultLimit: 500,
@@ -2921,7 +3038,8 @@ async function handleDbSelect(req, res) {
       });
     }
     if (rejectMustChangePassword(auth, res)) return;
-    if (rule.readAccess === 'super_admin' && auth.role !== 'super_admin') {
+    const tenantId = targetTenantForRequest(req, auth);
+    if (rule.readAccess === 'super_admin' && !isPlatformOwnerAuth(auth)) {
       return res.status(403).json({
         data: null,
         error: { message: 'Akses ditolak: Hanya SuperAdmin yang dapat membaca data ini.' }
@@ -2938,7 +3056,7 @@ async function handleDbSelect(req, res) {
     if (!sb) return res.status(503).json({ data: null, error: { message: 'Database belum terkonfigurasi.' } });
 
     const buildQuery = (fields) => {
-      let query = sb.from(cleanTable).select(fields.join(','));
+      let query = sb.from(cleanTable).select(fields.join(',')).eq('tenant_id', tenantId);
       if (options.filterField) {
         query = options.ilike
           ? query.ilike(options.filterField, escapeLikePattern(options.filterValue))
@@ -2968,7 +3086,7 @@ async function handleDbSelect(req, res) {
     if (cleanTable === 'freelancers' && auth?.role === 'member') {
       visibleData = visibleData.filter((row) => !row.archived_at);
     }
-    return res.json({ data: cleanTable === 'freelancers' ? await signFreelancerImages(sb, visibleData) : cleanTable === 'members' ? maskMemberRowsForRole(visibleData, auth.role) : visibleData, error: null });
+    return res.json({ data: cleanTable === 'freelancers' ? await signFreelancerImages(sb, visibleData) : cleanTable === 'members' ? maskMemberRowsForRole(visibleData, 'super_admin') : visibleData, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Select:', err.message || err);
     return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
@@ -3003,6 +3121,7 @@ async function handleDbInsert(req, res) {
     }
 
     if (rejectMustChangePassword(auth, res)) return;
+    const tenantId = targetTenantForRequest(req, auth);
     if (cleanTable === 'admins' || cleanTable === 'admin_config') {
       return res.status(403).json({
         data: null,
@@ -3036,7 +3155,7 @@ async function handleDbInsert(req, res) {
       if (sanitized.error) {
         return res.status(400).json({ data: null, error: { message: sanitized.error } });
       }
-      records.push(sanitized.record);
+      records.push({ ...sanitized.record, tenant_id: tenantId });
     }
 
     if (cleanTable === 'members') {
@@ -3053,7 +3172,8 @@ async function handleDbInsert(req, res) {
     if (cleanTable === 'members') {
       const { data: existingMembers, error: existingError } = await sb
         .from('members')
-        .select('id, username, email');
+        .select('id, username, email, tenant_id')
+        .eq('tenant_id', tenantId);
 
       if (existingError || !Array.isArray(existingMembers)) {
         return res.status(503).json({
@@ -3080,7 +3200,7 @@ async function handleDbInsert(req, res) {
     if (cleanTable === 'freelancers') {
       records = await Promise.all(records.map(async record => ({
         ...record,
-        images: await processFreelancerImagesForStorage(record.images, sb)
+        images: await processFreelancerImagesForStorage(record.images, sb, tenantId)
       })));
     }
 
@@ -3116,7 +3236,7 @@ async function handleDbInsert(req, res) {
       for (const member of data) {
         await auditLog(
           req,
-          { ...auth.user, role: auth.role },
+          { ...auth.user, role: auth.role, tenant_id: tenantId },
           'member.create',
           'members',
           member.id || member.username
@@ -3129,9 +3249,9 @@ async function handleDbInsert(req, res) {
         body: 'Ada permintaan member baru di dashboard Lead WhatsApp.',
         tag: 'prossindo-wa-lead',
         url: '/?dashboard=leads'
-      });
+      }, tenantId);
     }
-    return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(data, auth.role) : data, error: null });
+    return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(data, 'super_admin') : data, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Insert:', err.message || err);
     return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
@@ -3156,6 +3276,7 @@ async function handleDbUpdate(req, res) {
 
     if (rejectMustChangePassword(auth, res)) return;
     const cleanTable = table.toLowerCase();
+    const tenantId = targetTenantForRequest(req, auth);
     if (cleanTable === 'admins') {
       return res.status(403).json({
         data: null,
@@ -3196,7 +3317,7 @@ async function handleDbUpdate(req, res) {
       return res.status(400).json({ data: null, error: { message: sanitized.error } });
     }
     let updateData = sanitized.data;
-    if (!canPerformAdminUpdate(auth.role, cleanTable, updateData)) {
+    if (!canPerformAdminUpdate(auth.role, cleanTable, updateData, true)) {
       return res.status(403).json({
         data: null,
         error: { message: cleanTable === 'admin_config'
@@ -3211,7 +3332,8 @@ async function handleDbUpdate(req, res) {
     if (cleanTable === 'members') {
       const { data: currentMembers, error: currentError } = await sb
         .from('members')
-        .select('id, username, email, is_active, session_version')
+        .select('id, username, email, is_active, session_version, tenant_id')
+        .eq('tenant_id', tenantId)
         .eq(matchResult.field, matchResult.value);
 
       if (currentError || !Array.isArray(currentMembers) || currentMembers.length !== 1) {
@@ -3236,12 +3358,13 @@ async function handleDbUpdate(req, res) {
     }
 
     if (cleanTable === 'freelancers' && updateData.images) {
-      const storageUrls = await processFreelancerImagesForStorage(updateData.images, sb);
+      const storageUrls = await processFreelancerImagesForStorage(updateData.images, sb, tenantId);
 
       try {
         const { data: oldRow } = await sb
           .from('freelancers')
-          .select('images')
+          .select('images, tenant_id')
+          .eq('tenant_id', tenantId)
           .eq(matchResult.field, matchResult.value)
           .maybeSingle();
 
@@ -3280,6 +3403,7 @@ async function handleDbUpdate(req, res) {
     const { data, error } = await sb
       .from(cleanTable)
       .update(updateData)
+      .eq('tenant_id', tenantId)
       .eq('id', matchResult.value)
       .select(DB_TABLE_RULES[cleanTable].select.join(','));
 
@@ -3292,8 +3416,8 @@ async function handleDbUpdate(req, res) {
     const auditAction = Object.hasOwn(updateData, 'archived_at')
       ? `${cleanTable === 'freelancers' ? 'talent' : 'lead'}.${updateData.archived_at ? 'archive' : 'restore'}`
       : `db.${cleanTable}.update`;
-    await auditLog(req,{...auth.user,role:auth.role},auditAction,cleanTable,matchResult.value);
-    return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(data, auth.role) : data, error: null });
+    await auditLog(req,{...auth.user,role:auth.role,tenant_id:tenantId},auditAction,cleanTable,matchResult.value);
+    return res.json({ data: cleanTable === 'members' ? maskMemberRowsForRole(data, 'super_admin') : data, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Update:', err.message || err);
     return res.status(500).json({ data: null, error: { message: 'Terjadi kesalahan server.' } });
@@ -3318,13 +3442,14 @@ async function handleDbDelete(req, res) {
 
     if (rejectMustChangePassword(auth, res)) return;
     const cleanTable = table.toLowerCase();
+    const tenantId = targetTenantForRequest(req, auth);
     if (cleanTable === 'admins' || cleanTable === 'admin_config') {
       return res.status(403).json({
         success: false,
         error: { message: 'Hapus langsung dari tabel ini tidak diizinkan. Gunakan endpoint pengelolaan khusus.' }
       });
     }
-    if (!canDeleteDbTable(auth.role, cleanTable)) {
+    if (!canDeleteDbTable(auth.role, cleanTable, true)) {
       return res.status(403).json({
         success: false,
         error: { message: 'Hapus permanen hanya dapat dilakukan SuperAdmin. Admin biasa dapat mengarsipkan talent dan lead.' }
@@ -3352,7 +3477,8 @@ async function handleDbDelete(req, res) {
       try {
         const { data: row } = await sb
           .from('freelancers')
-          .select('images')
+          .select('images, tenant_id')
+          .eq('tenant_id', tenantId)
           .eq('id', matchResult.value)
           .maybeSingle();
 
@@ -3367,8 +3493,9 @@ async function handleDbDelete(req, res) {
               if (typeof imageUrl === 'string' && imageUrl.includes('/freelancer-images/')) {
                 const parts = imageUrl.split('/freelancer-images/');
                 if (parts[1]) {
-                  const cleaned = decodeURIComponent(parts[1].split('?')[0]);
-                  if (cleaned) filesToRemove.push(cleaned);
+                  const cleaned = storagePathFromImageValue(imageUrl);
+                  const pathTenant = cleaned?.includes('/') ? cleaned.split('/')[0] : DEFAULT_TENANT_SLUG;
+                  if (cleaned && pathTenant === tenantId) filesToRemove.push(cleaned);
                 }
               }
             }
@@ -3385,6 +3512,7 @@ async function handleDbDelete(req, res) {
     const { data: deletedRows, error } = await sb
       .from(cleanTable)
       .delete()
+      .eq('tenant_id', tenantId)
       .eq('id', matchResult.value)
       .select('id');
 
@@ -3392,7 +3520,7 @@ async function handleDbDelete(req, res) {
       return res.status(error ? 400 : 404).json({ success: false, error: { message: error ? 'Data tidak dapat dihapus.' : 'Data tidak ditemukan.' } });
     }
     const deleteAction = cleanTable === 'freelancers' ? 'talent.delete' : cleanTable === 'wa_leads' ? 'lead.delete' : `db.${cleanTable}.delete`;
-    await auditLog(req,{...auth.user,role:auth.role},deleteAction,cleanTable,matchResult.value);
+    await auditLog(req,{...auth.user,role:auth.role,tenant_id:tenantId},deleteAction,cleanTable,matchResult.value);
     return res.json({ success: true, error: null });
   } catch (err) {
     console.error('Error in DB Proxy Delete:', err.message || err);

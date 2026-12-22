@@ -147,3 +147,18 @@ frontend/backend berubah.
   dan ganti kredensial tetap dapat diakses untuk pemulihan.
 - Fondasi `tenant_id` belum berarti isolasi query multi-tenant penuh;
   deployment saat ini melayani satu tenant melalui `TENANT_SLUG`.
+
+
+## D-018 Isolasi multi-tenant
+
+- Angga adalah SuperAdmin + Owner platform tenant `pross-indo`, otoritas tertinggi.
+- Admin adalah pelanggan dan terikat tepat satu tenant.
+- Sesi admin/member membawa `tenant_id` dari database dan diverifikasi ulang.
+- Katalog, talent, member, lead, konfigurasi WA, persetujuan login, audit,
+  push, upload, dan signed URL foto disaring tenant.
+- Username/email admin dan member unik per tenant; login memakai kode tenant
+  (default `pross-indo`).
+- Owner dapat memilih tenant aktif, melihat/mengelola semua tenant, membuat
+  tenant dan admin pelanggan, serta mengelola lisensi.
+- Admin pelanggan tidak dapat mengakses tenant lain atau Panel Lisensi.
+- Lisensi kedaluwarsa mengunci tenant itu saja; Owner tetap dapat memulihkan.

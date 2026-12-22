@@ -429,7 +429,8 @@ function storeAdminSessionFromResponse(data: any): AdminSession | null {
 
 export async function loginAdminApi(
   username: string,
-  password: string
+  password: string,
+  tenantId = 'pross-indo'
 ): Promise<{
   success: boolean;
   session?: AdminSession;
@@ -443,7 +444,7 @@ export async function loginAdminApi(
         'Content-Type': 'application/json',
         'Accept': 'application/json'
       },
-      body: JSON.stringify({ username: username.trim().toLowerCase(), password })
+      body: JSON.stringify({ username: username.trim().toLowerCase(), password, tenant_id: tenantId })
     });
 
     const data = await res.json().catch(() => ({}));
@@ -551,6 +552,7 @@ export async function createAdminApi(data: {
   password: string;
   name: string;
   username: string;
+  tenant_id?: string;
 }): Promise<{
   success: boolean;
   message?: string;
@@ -568,7 +570,8 @@ export async function createAdminApi(data: {
         username: data.username.trim().toLowerCase(),
         name: data.name.trim(),
         password: data.password,
-        email: data.email?.trim().toLowerCase() || undefined
+        email: data.email?.trim().toLowerCase() || undefined,
+        tenant_id: data.tenant_id || 'pross-indo'
       })
     });
 
@@ -672,7 +675,7 @@ function getOrCreateDeviceId(): string {
   return deviceId;
 }
 
-export async function requestMemberLoginApi(username: string): Promise<{
+export async function requestMemberLoginApi(username: string, tenantId = 'pross-indo'): Promise<{
   success: boolean;
   status?: string;
   requestToken?: string;
@@ -695,6 +698,7 @@ export async function requestMemberLoginApi(username: string): Promise<{
       },
       body: JSON.stringify({
         username: cleanUsername,
+        tenant_id: tenantId,
         device_id: getOrCreateDeviceId()
       })
     });
@@ -954,3 +958,5 @@ export async function fetchOwnerLicensesApi(): Promise<any> {
 export const createTenantLicenseApi = (body: unknown) => ownerMutation('/api/owner/tenants', body);
 export const updateTenantLicenseApi = (slug: string, action: string, months = 1) =>
   ownerMutation(`/api/owner/licenses/${encodeURIComponent(slug)}/${action}`, { months });
+
+export const setActiveTenantApi = (tenantId: string) => ownerMutation('/api/owner/active-tenant', { tenant_id: tenantId });

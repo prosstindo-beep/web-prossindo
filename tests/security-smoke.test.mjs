@@ -11,7 +11,7 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ADMIN_SESSION_SECRET;
 
-const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, validatePushSubscription, deriveVapidKeys, getPushConfig, evaluateLicenseStatus, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, validatePushSubscription, deriveVapidKeys, getPushConfig, evaluateLicenseStatus, resolveTargetTenant, canAccessTenant, isPlatformOwnerAuth, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
 let server;
 let baseUrl;
 
@@ -67,18 +67,18 @@ test('origin asing tidak menerima CORS', async () => {
 test('guard peran penting tetap ada di server', async () => {
   const source = await readFile(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(source, /requireAdminAuth\(req, res, \{ superOnly: true \}\)/);
-  assert.match(source, /!canDeleteDbTable\(auth\.role, cleanTable\)/);
+  assert.match(source, /!canDeleteDbTable\(auth\.role, cleanTable, true\)/);
   assert.match(source, /field !== 'id'/);
   assert.match(source, /HttpOnly; SameSite=Lax/);
 });
 
 
-test('D-010 membatasi admin biasa tanpa melonggarkan SuperAdmin', () => {
-  assert.equal(canPerformAdminUpdate('admin', 'members', { username: 'baru' }), false);
-  assert.equal(canPerformAdminUpdate('admin', 'members', { email: 'baru@example.com' }), false);
-  assert.equal(canPerformAdminUpdate('admin', 'members', { name: 'Nama Baru' }), true);
-  assert.equal(canPerformAdminUpdate('admin', 'members', { is_active: false }), true);
-  assert.equal(canPerformAdminUpdate('admin', 'admin_config', { wa_number: '628123456789' }), false);
+test('D-018 admin pelanggan mengelola tenant sendiri', () => {
+  assert.equal(canPerformAdminUpdate('admin', 'members', { username: 'baru' }, true), true);
+  assert.equal(canPerformAdminUpdate('admin', 'members', { email: 'baru@example.com' }, true), true);
+  assert.equal(canPerformAdminUpdate('admin', 'members', { name: 'Nama Baru' }, true), true);
+  assert.equal(canPerformAdminUpdate('admin', 'members', { is_active: false }, true), true);
+  assert.equal(canPerformAdminUpdate('admin', 'admin_config', { wa_number: '628123456789' }, true), true);
   assert.equal(canPerformAdminUpdate('super_admin', 'members', { username: 'baru' }), true);
   assert.equal(canPerformAdminUpdate('super_admin', 'admin_config', { wa_number: '628123456789' }), true);
   assert.equal(canPerformAdminUpdate('member', 'members', { name: 'Nama Baru' }), false);
@@ -152,7 +152,7 @@ test('riwayat tindakan aman dan modal/error memiliki guard', async () => {
   });
   assert.deepEqual(Object.keys(clean).sort(), [
     'action', 'actor_role', 'actor_username', 'created_at', 'id',
-    'result', 'target_id', 'target_type'
+    'result', 'target_id', 'target_type', 'tenant_id'
   ]);
   const anon = await fetch(`${baseUrl}/api/admin/audit-log`);
   assert.equal(anon.status, 401);
@@ -386,4 +386,45 @@ test('fondasi SaaS lisensi aktif tenggang berakhir dan panel pemilik', async () 
   assert.match(server, /LICENSE_EXPIRED/);
   assert.match(server, /requirePlatformOwner/);
   assert.match(server, /license\.create/);
+});
+
+
+test('panel lisensi refresh daftar dan punya menu dashboard', async () => {
+  const panel = await readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /Daftar tenant sudah diperbarui/);
+  assert.match(panel, /Muat ulang daftar/);
+  assert.match(panel, /await load\(\)/);
+  const admin = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
+  assert.match(admin, /href="#lisensi-tenant"[^>]*>Panel Lisensi/);
+});
+
+
+test('D-018 isolasi tenant Owner dan admin pelanggan', async () => {
+  const owner = { role: 'super_admin', user: { tenant_id: 'pross-indo' } };
+  const customer = { role: 'admin', user: { tenant_id: 'pelanggan-satu' } };
+  const member = { role: 'member', user: { tenant_id: 'pelanggan-dua' } };
+  assert.equal(isPlatformOwnerAuth(owner), true);
+  assert.equal(isPlatformOwnerAuth(customer), false);
+  assert.equal(resolveTargetTenant(customer, 'pelanggan-dua', 'pelanggan-dua'), 'pelanggan-satu');
+  assert.equal(resolveTargetTenant(member, 'pross-indo', null), 'pelanggan-dua');
+  assert.equal(resolveTargetTenant(owner, 'pelanggan-dua', null), 'pelanggan-dua');
+  assert.equal(resolveTargetTenant(owner, null, 'pelanggan-satu'), 'pelanggan-satu');
+  assert.equal(canAccessTenant(customer, 'pelanggan-dua'), false);
+  assert.equal(canAccessTenant(owner, 'pelanggan-dua'), true);
+  const migration = await readFile(new URL('../supabase/migrations/20261222_d018_multi_tenant_isolation.sql', import.meta.url), 'utf8');
+  assert.match(migration, /admins_tenant_username_unique_idx/);
+  assert.match(migration, /members_tenant_username_unique_idx/);
+  assert.match(migration, /admin_config_tenant_unique_idx/);
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  for (const pattern of [
+    /\.eq\('tenant_id', tenantId\)/,
+    /tenant_id: normalizeTenantSlug\(adminData\.tenant_id\)/,
+    /tenant_id: normalizeTenantSlug\(memberData\.tenant_id\)/,
+    /requirePlatformOwner\(req, res\)/,
+    /sendPushToAdmins\([\s\S]*?, tenantId\)/,
+    /pathTenant !== normalizeTenantSlug\(tenantId\)/
+  ]) assert.match(server, pattern);
+  const panel = await readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /Kelola tenant/);
+  assert.match(panel, /admin_username/);
 });

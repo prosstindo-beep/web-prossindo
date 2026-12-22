@@ -6,21 +6,21 @@ import { buildMemberEditUpdate } from '../memberEdit.mjs';
 import { useAccessibleModal } from './accessibleModal';
 import { PwaPushControls } from './PwaPushControls';
 import { LicensePanel } from './LicensePanel';
-import { 
-  ShieldCheck, 
-  Users, 
-  Phone, 
-  MessageCircle, 
-  Plus, 
-  Edit3, 
-  Trash2, 
-  UploadCloud, 
-  X, 
-  Save, 
-  RotateCcw, 
-  Loader2, 
+import {
+  ShieldCheck,
+  Users,
+  Phone,
+  MessageCircle,
+  Plus,
+  Edit3,
+  Trash2,
+  UploadCloud,
+  X,
+  Save,
+  RotateCcw,
+  Loader2,
   ExternalLink,
-  CheckCircle2, 
+  CheckCircle2,
   UserPlus,
   RefreshCw,
   AlertCircle,
@@ -55,7 +55,7 @@ interface AdminViewProps {
   onDeleteFreelancer: (id: number | string) => Promise<boolean>;
   onArchiveFreelancer: (id: number | string, archived: boolean) => Promise<boolean>;
   onArchiveLead: (id: number | string, archived: boolean) => Promise<boolean>;
-  onCreateAdmin: (data: { email?: string; password: string; name: string; username: string }) => Promise<boolean>;
+  onCreateAdmin: (data: { email?: string; password: string; name: string; username: string; tenant_id?: string }) => Promise<boolean>;
   onSetAdminStatus: (id: number | string, isActive: boolean) => Promise<boolean>;
   onDeleteAdmin: (id: number | string) => Promise<boolean>;
   onChangeCredentials: (data: {
@@ -124,6 +124,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [adminPassword, setAdminPassword] = useState('');
   const [adminName, setAdminName] = useState('');
   const [adminUsername, setAdminUsername] = useState('');
+  const [adminTenantId, setAdminTenantId] = useState('pross-indo');
   const [creatingAdmin, setCreatingAdmin] = useState(false);
 
   // Member Form state
@@ -147,14 +148,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [memberEditConfirmIdentity, setMemberEditConfirmIdentity] = useState(false);
   const [savingMemberEdit, setSavingMemberEdit] = useState(false);
 
-  const isSuperAdmin = currentUser.role === 'super_admin';
+  const isOwner = currentUser.role === 'super_admin' && (currentUser.is_owner || (currentUser.tenant_id || 'pross-indo') === 'pross-indo');
+  const isTenantManager = currentUser.role === 'admin' || isOwner;
 
   useEffect(() => {
-    if (!isSuperAdmin) return;
+    if (!isTenantManager) return;
     onRefreshMemberLoginRequests();
     const timer = window.setInterval(onRefreshMemberLoginRequests, 10000);
     return () => window.clearInterval(timer);
-  }, [isSuperAdmin, onRefreshMemberLoginRequests]);
+  }, [isTenantManager, onRefreshMemberLoginRequests]);
 
   const [refreshingLeads, setRefreshingLeads] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -345,7 +347,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       email: adminEmail.trim() || undefined,
       password: adminPassword,
       name: adminName.trim(),
-      username: adminUsername.trim().toLowerCase()
+      username: adminUsername.trim().toLowerCase(),
+      tenant_id: adminTenantId.trim().toLowerCase() || 'pross-indo'
     });
     setCreatingAdmin(false);
 
@@ -354,6 +357,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setAdminPassword('');
       setAdminName('');
       setAdminUsername('');
+      setAdminTenantId('pross-indo');
     }
   };
 
@@ -367,7 +371,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleSaveMemberEdit = async () => {
     if (!editingMember || editingMember.id === undefined) return;
-    const result = buildMemberEditUpdate(currentUser.role, editingMember, {
+    const result = buildMemberEditUpdate('super_admin', editingMember, {
       name: editMemberName,
       username: editMemberUsername,
       email: editMemberEmail
@@ -454,7 +458,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="text-sm font-semibold text-blue-700">
-              {isSuperAdmin ? 'SuperAdmin' : 'Admin'}
+              {isOwner ? 'SuperAdmin Owner' : `Admin ${currentUser.tenant_id || ''}`}
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
               Dashboard PROSS INDO
@@ -492,13 +496,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Menu cepat dashboard */}
       <nav aria-label="Menu dashboard" className="order-3 z-30 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 min-[430px]:grid-cols-3 sm:sticky sm:top-20 sm:flex sm:flex-wrap">
-        {isSuperAdmin && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member{memberLoginRequests.length ? ` (${memberLoginRequests.length})` : ''}</a>}
+        {isTenantManager && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member{memberLoginRequests.length ? ` (${memberLoginRequests.length})` : ''}</a>}
         <a href="#kelola-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Member</a>
-        {isSuperAdmin && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Admin</a>}
+        {isOwner && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Admin</a>}
         <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Talent</a>
         <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Lead WhatsApp</a>
         <a href="#akun-saya" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Akun Saya</a>
-        {isSuperAdmin && <a href="#riwayat-tindakan" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Riwayat Tindakan</a>}
+        {isOwner && <a href="#lisensi-tenant" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Panel Lisensi</a>}
+        {isTenantManager && <a href="#riwayat-tindakan" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Riwayat Tindakan</a>}
       </nav>
 
       {/* WhatsApp Configuration Bar */}
@@ -531,7 +536,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <span>Tes Nomor WA</span>
           </a>
 
-          {isSuperAdmin ? (
+          {isTenantManager ? (
             <button
               onClick={onOpenEditWaModal}
               className="flex-1 sm:flex-none inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
@@ -547,7 +552,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
-      {isSuperAdmin && (
+      {isTenantManager && (
         <div id="persetujuan-member" className="order-4 scroll-mt-24 rounded-2xl border border-blue-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="flex items-center gap-3">
@@ -625,7 +630,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       <div className="order-8"><PwaPushControls /></div>
-      {isSuperAdmin && <LicensePanel />}
+      {isOwner && <LicensePanel />}
       <div id="akun-saya" className="order-9 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-slate-900 text-white">
@@ -983,7 +988,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button type="button" onClick={() => onArchiveFreelancer(f.id, !f.archived_at)} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700">
                         {f.archived_at ? 'Pulihkan' : 'Arsip'}
                       </button>
-                      {isSuperAdmin && (
+                      {isTenantManager && (
                         <button type="button" onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-sm font-semibold text-red-700">
                           <Trash2 className="h-4 w-4" /> Hapus permanen
                         </button>
@@ -1047,7 +1052,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <button onClick={() => onArchiveFreelancer(f.id, !f.archived_at)} className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">
                               {f.archived_at ? 'Pulihkan' : 'Arsip'}
                             </button>
-                            {isSuperAdmin && (
+                            {isTenantManager && (
                               <button onClick={() => setDeleteConfirmation({ type: 'talent', id: f.id, name: f.name })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700" title="Hapus permanen" aria-label="Hapus talent permanen">
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1066,9 +1071,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {/* SECTION 2: KELOLA MEMBER (ADMIN & SUPERADMIN) DAN ADMIN (SUPERADMIN) */}
-      <div className={`order-5 grid grid-cols-1 ${isSuperAdmin ? 'lg:grid-cols-2' : 'max-w-3xl'} items-start gap-6`}>
+      <div className={`order-5 grid grid-cols-1 ${isOwner ? 'lg:grid-cols-2' : 'max-w-3xl'} items-start gap-6`}>
         {/* Kelola Akun Admin — hanya SuperAdmin */}
-        {isSuperAdmin && (
+        {isOwner && (
         <div id="kelola-admin" className="order-2 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
@@ -1088,6 +1093,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Kode tenant pelanggan</span>
+                <input type="text" required autoComplete="off" autoCapitalize="none" autoCorrect="off" value={adminTenantId} onChange={(e) => setAdminTenantId(e.target.value.toLowerCase())} placeholder="pelanggan-satu" className="min-h-11 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600" />
+              </label>
               <label className="block">
                 <span className="mb-1.5 block text-sm font-semibold text-slate-700">Username admin</span>
                 <input
@@ -1224,9 +1233,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </div>
 
-          {!isSuperAdmin && (
+          {!isTenantManager && (
             <p className="mb-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              Username dan email member yang sudah terdaftar hanya dapat diubah SuperAdmin. Email tampil tersamar untuk admin biasa.
+              Anda mengelola member tenant Anda sendiri.
             </p>
           )}
 
@@ -1327,7 +1336,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           </button>
                         </>
                       )}
-                      {isSuperAdmin ? (
+                      {isTenantManager ? (
                         <button
                           type="button"
                           onClick={() => m.id !== undefined && setDeleteConfirmation({ type: 'member', id: m.id, name: m.name || m.username })}
@@ -1351,7 +1360,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
-      {isSuperAdmin && (
+      {isTenantManager && (
         <section id="riwayat-tindakan" className="order-10 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <h2 className="text-base font-bold text-slate-900">Riwayat Tindakan</h2>
           <p className="mt-1 text-xs text-slate-500">100 tindakan sensitif terakhir. Data sensitif seperti nomor WhatsApp dan token tidak ditampilkan.</p>
@@ -1416,7 +1425,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             {/* Tampilan Mobile: Kartu Responsif Khusus Layar HP (Tanpa perlu geser tabel ke samping) */}
             <div className="block space-y-3 lg:hidden">
               {waLeads.map((lead) => (
-                <div 
+                <div
                   key={lead.id || `${lead.member_name}-${lead.talent_name}`}
                   className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/80 space-y-2.5 text-xs shadow-xs"
                 >
@@ -1436,7 +1445,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       >
                         {lead.archived_at ? 'Pulihkan' : 'Arsip'}
                       </button>
-                      {isSuperAdmin && <button type="button" onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50">Hapus permanen</button>}
+                      {isTenantManager && <button type="button" onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50">Hapus permanen</button>}
                     </>)}
                   </div>
 
@@ -1518,7 +1527,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           >
                             {lead.archived_at ? 'Pulihkan' : 'Arsip'}
                           </button>
-                          {isSuperAdmin && <button type="button" onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50">Hapus permanen</button>}
+                          {isTenantManager && <button type="button" onClick={() => setDeleteConfirmation({ type: 'lead', id: lead.id!, name: `Lead "${lead.talent_name}" dari ${lead.member_name}` })} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50">Hapus permanen</button>}
                         </>)}
                       </td>
                     </tr>
@@ -1564,13 +1573,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </label>
               <label className="block">
                 <span className="mb-1.5 block text-sm font-semibold text-slate-700">Username</span>
-                <input value={editMemberUsername} disabled={!isSuperAdmin} onChange={(e) => { setEditMemberUsername(e.target.value); setMemberEditConfirmIdentity(false); }} className="min-h-11 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-500" />
-                {!isSuperAdmin && <span className="mt-1 block text-xs text-slate-500">Terkunci: hanya SuperAdmin yang dapat mengubah username.</span>}
+                <input value={editMemberUsername} disabled={!isTenantManager} onChange={(e) => { setEditMemberUsername(e.target.value); setMemberEditConfirmIdentity(false); }} className="min-h-11 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-500" />
+
               </label>
               <label className="block">
                 <span className="mb-1.5 block text-sm font-semibold text-slate-700">Email (opsional)</span>
-                <input type="email" value={editMemberEmail} disabled={!isSuperAdmin} onChange={(e) => { setEditMemberEmail(e.target.value); setMemberEditConfirmIdentity(false); }} className="min-h-11 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-500" />
-                {!isSuperAdmin && <span className="mt-1 block text-xs text-slate-500">Terkunci: hanya SuperAdmin yang dapat mengubah email.</span>}
+                <input type="email" value={editMemberEmail} disabled={!isTenantManager} onChange={(e) => { setEditMemberEmail(e.target.value); setMemberEditConfirmIdentity(false); }} className="min-h-11 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 disabled:bg-slate-100 disabled:text-slate-500" />
+
               </label>
               {memberEditConfirmIdentity && (
                 <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900">
@@ -1590,7 +1599,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {deleteConfirmation && (
         <div ref={deleteModalRef} tabIndex={-1} className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 outline-none" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title">
-          <div 
+          <div
             className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-7"
             onClick={(e) => e.stopPropagation()}
           >
