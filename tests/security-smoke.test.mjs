@@ -391,11 +391,11 @@ test('fondasi SaaS lisensi aktif tenggang berakhir dan panel pemilik', async () 
 
 test('panel lisensi refresh daftar dan punya menu dashboard', async () => {
   const panel = await readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8');
-  assert.match(panel, /Daftar tenant sudah diperbarui/);
-  assert.match(panel, /Muat ulang daftar/);
+  assert.match(panel, /Daftar Brand sudah diperbarui/);
+  assert.match(panel, /Muat ulang/);
   assert.match(panel, /await load\(\)/);
   const admin = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
-  assert.match(admin, /href="#lisensi-tenant"[^>]*>Panel Lisensi/);
+  assert.match(admin, /href="#panel-owner"[^>]*>Panel Owner/);
 });
 
 
@@ -425,7 +425,7 @@ test('D-018 isolasi tenant Owner dan admin pelanggan', async () => {
     /pathTenant !== normalizeTenantSlug\(tenantId\)/
   ]) assert.match(server, pattern);
   const panel = await readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8');
-  assert.match(panel, /Kelola tenant/);
+  assert.match(panel, /Buka Brand/);
   assert.match(panel, /admin_username/);
 });
 
@@ -434,12 +434,12 @@ test('branding tenant aktif dan Owner tidak terkunci tenant nonaktif', async () 
   const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.match(app, /license\?\.tenantName/);
   assert.match(app, /isOwnerUser && license && !license\.canUse/);
-  assert.match(app, /Kembali ke tenant induk & Panel Lisensi/);
+  assert.match(app, /Kembali ke Brand induk & Panel Owner/);
   assert.doesNotMatch(app, /license\.isPlatformOwner\) \?/);
   const admin = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
-  assert.match(admin, /Dashboard \{tenantName\}/);
+  assert.match(admin, /Dashboard \{brandName\}/);
   const navbar = await readFile(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
-  assert.match(navbar, /tenantName/);
+  assert.match(navbar, /brandName/);
   const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(server, /tenantName: tenant\.name/);
 });
@@ -470,4 +470,32 @@ test('D-020 username admin unik global tanpa kode tenant', async () => {
   assert.match(migration,/admins_username_global_unique_idx/);
   assert.match(migration,/lower\(username\)/);
   assert.match(migration,/duplikat lintas tenant/);
+});
+
+test('FCM APK nonaktif tanpa kredensial dan token terikat sesi tenant', async () => {
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /getFcmConfig/);
+  assert.match(server, /FIREBASE_SERVICE_ACCOUNT_JSON/);
+  assert.match(server, /\/api\/push\/fcm\/register/);
+  assert.match(server, /tenant_id: normalizeTenantSlug\(auth\.user\.tenant_id\)/);
+  const migration = await readFile(new URL('../supabase/migrations/20261223_fcm_tokens.sql', import.meta.url), 'utf8');
+  assert.match(migration, /enable row level security/);
+  assert.match(migration, /revoke all on table public\.fcm_tokens from anon, authenticated/);
+});
+
+test('D-021 satu paket, istilah Brand, ringkasan Owner agregat', async () => {
+  const [server, panel, app, admin] = await Promise.all([
+    readFile(new URL('../server.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8')
+  ]);
+  assert.match(server, /SINGLE_PLAN = 'standard'/);
+  assert.match(server, /const plan = SINGLE_PLAN/);
+  assert.match(server, /pendingApprovals/);
+  assert.match(server, /failedActions7d/);
+  assert.match(panel, /Panel Owner — Brand & Lisensi/);
+  assert.match(panel, /Pembayaran dilakukan di luar aplikasi/);
+  assert.doesNotMatch(panel, /paket|harga|Rp\s?\d/i);
+  assert.doesNotMatch(panel + app + admin, /Panel Lisensi|Kelola tenant|Kode tenant|tenant induk|member tenant/);
 });

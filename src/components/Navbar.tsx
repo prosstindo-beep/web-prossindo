@@ -7,7 +7,7 @@ interface NavbarProps {
   currentView: 'loading' | 'login' | 'catalog' | 'detail' | 'admin' | 'password-change';
   onChangeView: (view: 'catalog' | 'admin') => void;
   onLogout: () => void;
-  tenantName?: string;
+  brandName?: string;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -15,7 +15,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentView,
   onChangeView,
   onLogout,
-  tenantName = 'PROSS INDO'
+  brandName = 'PROSS INDO'
 }) => {
   if (currentView === 'login' || currentView === 'loading') return null;
 
@@ -36,10 +36,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={() => { if (!mustChangePassword) onChangeView('catalog'); }}
           disabled={mustChangePassword}
           className="min-h-11 shrink-0 rounded-lg px-1 text-left disabled:cursor-default"
-          aria-label={mustChangePassword ? tenantName : `${tenantName}, buka katalog`}
+          aria-label={mustChangePassword ? brandName : `${brandName}, buka katalog`}
         >
           <span className="block text-base font-bold tracking-tight text-slate-900 sm:text-lg">
-            {tenantName}
+            {brandName}
           </span>
           <span className="hidden text-xs text-slate-500 sm:block">
             Katalog talent privat

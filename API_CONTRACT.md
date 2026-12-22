@@ -172,3 +172,10 @@ Username member unik global lintas tenant. Membuat/mengedit username yang sudah 
 ## D-020 Login admin tanpa kode tenant
 
 Username admin unik global lintas tenant. Membuat/mengedit username yang sudah dipakai ditolak dengan pesan membuat username berbeda, tanpa menyebut tenant pemiliknya. Login admin/Owner hanya username + password; tenant sesi berasal dari database.
+
+## D-021 — Satu paket, Brand, transaksi luar aplikasi
+
+- Istilah tampilan produk adalah **Brand**; `tenant_id`/`tenant_slug` tetap nama teknis internal/API lama.
+- Harga ditentukan Owner sendiri dan tidak tetap; dashboard tidak menampilkan pilihan paket atau harga. Kolom teknis lama `plan` selalu diisi server dengan nilai internal yang sama.
+- Tidak ada pembayaran/checkout di aplikasi. Owner mengaktifkan/perpanjang lisensi manual setelah pelanggan membayar di luar aplikasi.
+- `GET /api/owner/licenses` khusus Owner mengembalikan ringkasan agregat per Brand: jumlah admin/member/talent, lead dan aktivitas 7 hari, persetujuan menunggu, aktivitas terakhir, status WhatsApp, dan daftar kendala. Isi data pelanggan tidak dikembalikan.

@@ -58,3 +58,9 @@ test-results/
 playwright-report/
 *push-subscription*.json
 *subscription-export*.json
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+android-prototype/app/build/
+android-prototype/local.properties

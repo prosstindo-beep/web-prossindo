@@ -14,6 +14,9 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 export const DEFAULT_TENANT_SLUG = 'pross-indo';
+// D-021: hanya satu paket; transaksi/pembayaran terjadi di luar aplikasi,
+// Owner mengaktifkan lisensi Brand yang sudah membayar secara manual.
+export const SINGLE_PLAN = 'standard';
 export function normalizeTenantSlug(value, fallback = DEFAULT_TENANT_SLUG) {
   const slug = String(value || '').trim().toLowerCase();
   return /^[a-z0-9][a-z0-9-]{1,62}$/.test(slug) ? slug : fallback;
@@ -840,7 +843,7 @@ app.use(async (req, res, next) => {
   if (!auth || isPlatformOwnerAuth(auth)) return next();
   const license = await getLicenseStatusForTenant(auth.user.tenant_id);
   if (!license.canUse) {
-    return res.status(402).json({ success: false, code: 'LICENSE_EXPIRED', message: 'Langganan tenant berakhir. Hubungi pemilik lisensi untuk perpanjangan.', license });
+    return res.status(402).json({ success: false, code: 'LICENSE_EXPIRED', message: 'Langganan Brand berakhir. Hubungi pemilik lisensi untuk perpanjangan.', license });
   }
   return next();
 });
@@ -865,13 +868,13 @@ app.post('/api/owner/active-tenant', mutationLimiter, async (req, res) => {
   const auth = await requirePlatformOwner(req, res);
   if (!auth) return;
   const tenantSlug = normalizeTenantSlug(req.body?.tenant_id || req.body?.tenant_slug, '');
-  if (!tenantSlug) return res.status(400).json({ success: false, message: 'Tenant tidak valid.' });
+  if (!tenantSlug) return res.status(400).json({ success: false, message: 'Brand tidak valid.' });
   const sb = getSupabaseClient();
   const { data: tenant, error } = await sb.from('tenants').select('slug').eq('slug', tenantSlug).maybeSingle();
-  if (error || !tenant) return res.status(404).json({ success: false, message: 'Tenant tidak ditemukan.' });
+  if (error || !tenant) return res.status(404).json({ success: false, message: 'Brand tidak ditemukan.' });
   res.append('Set-Cookie', `prossindo_active_tenant=${encodeURIComponent(tenantSlug)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${24*60*60}${IS_PRODUCTION ? '; Secure' : ''}`);
   await auditLog(req, { ...auth.user, role: auth.role, tenant_id: tenantSlug }, 'owner.active_tenant', 'tenant', tenantSlug);
-  return res.json({ success: true, tenant_id: tenantSlug, message: 'Tenant aktif dipilih.' });
+  return res.json({ success: true, tenant_id: tenantSlug, message: 'Brand aktif dipilih.' });
 });
 
 app.get('/api/owner/licenses', sensitiveLimiter, async (req, res) => {
@@ -879,18 +882,50 @@ app.get('/api/owner/licenses', sensitiveLimiter, async (req, res) => {
   if (!auth) return;
   const sb = getSupabaseClient();
   if (!sb) return res.status(503).json({ success: false, message: 'Database belum terkonfigurasi.' });
-  const [{ data: tenants, error: tenantError }, { data: licenses, error: licenseError }, { data: subscriptions, error: subError }] = await Promise.all([
+  const [tenantsRes, licensesRes, subscriptionsRes, adminsRes, membersRes, talentsRes, leadsRes, requestsRes, auditRes, configRes] = await Promise.all([
     sb.from('tenants').select('slug,name,status,is_platform_owner,created_at').order('created_at'),
     sb.from('licenses').select('id,tenant_slug,plan,status,starts_at,expires_at,grace_days').order('created_at', { ascending: false }),
-    sb.from('subscriptions').select('id,tenant_slug,license_id,plan,status,current_period_start,current_period_end').order('created_at', { ascending: false })
+    sb.from('subscriptions').select('id,tenant_slug,license_id,plan,status,current_period_start,current_period_end').order('created_at', { ascending: false }),
+    sb.from('admins').select('tenant_id,is_active'),
+    sb.from('members').select('tenant_id,is_active'),
+    sb.from('freelancers').select('tenant_id,archived_at'),
+    sb.from('wa_leads').select('tenant_id,created_at,archived_at'),
+    sb.from('member_login_requests').select('tenant_id,status,created_at'),
+    sb.from('security_audit_log').select('tenant_id,action,result,created_at').order('created_at', { ascending: false }).limit(500),
+    sb.from('admin_config').select('tenant_id,wa_number')
   ]);
-  if (tenantError || licenseError || subError) return res.status(503).json({ success: false, message: 'Migrasi SaaS belum dijalankan.' });
+  if (tenantsRes.error || licensesRes.error || subscriptionsRes.error) return res.status(503).json({ success: false, message: 'Migrasi SaaS belum dijalankan.' });
+  const tenants = tenantsRes.data || [], licenses = licensesRes.data || [], subscriptions = subscriptionsRes.data || [];
+  const rows = (result) => Array.isArray(result?.data) ? result.data : [];
+  const since7d = Date.now() - 7 * 86400000;
   const items = tenants.map((tenant) => {
     const license = licenses.find((row) => row.tenant_slug === tenant.slug) || null;
     const subscription = subscriptions.find((row) => row.tenant_slug === tenant.slug) || null;
-    return { tenant, license, subscription, evaluated: evaluateLicenseStatus({ tenant, license, subscription }) };
+    const evaluated = evaluateLicenseStatus({ tenant, license, subscription });
+    const own = (list) => list.filter((row) => normalizeTenantSlug(row.tenant_id) === tenant.slug);
+    const audit = own(rows(auditRes));
+    const activity = {
+      admins: own(rows(adminsRes)).filter((row) => row.is_active).length,
+      members: own(rows(membersRes)).filter((row) => row.is_active).length,
+      talents: own(rows(talentsRes)).filter((row) => !row.archived_at).length,
+      leads7d: own(rows(leadsRes)).filter((row) => !row.archived_at && new Date(row.created_at).getTime() >= since7d).length,
+      pendingApprovals: own(rows(requestsRes)).filter((row) => row.status === 'pending').length,
+      actions7d: audit.filter((row) => new Date(row.created_at).getTime() >= since7d).length,
+      failedActions7d: audit.filter((row) => row.result && row.result !== 'success' && new Date(row.created_at).getTime() >= since7d).length,
+      lastActivityAt: audit[0]?.created_at || null,
+      waConfigured: own(rows(configRes)).some((row) => Boolean(row.wa_number))
+    };
+    const issues = [];
+    if (!tenant.is_platform_owner && evaluated.status === 'expired') issues.push('Lisensi berakhir');
+    if (!tenant.is_platform_owner && evaluated.status === 'grace') issues.push('Masa tenggang lisensi');
+    if (!tenant.is_platform_owner && evaluated.status === 'disabled') issues.push('Brand nonaktif');
+    if (activity.pendingApprovals > 0) issues.push(`${activity.pendingApprovals} persetujuan member menunggu`);
+    if (!tenant.is_platform_owner && activity.admins === 0) issues.push('Belum ada admin aktif');
+    if (!activity.waConfigured) issues.push('Nomor WhatsApp belum diatur');
+    if (activity.failedActions7d > 0) issues.push(`${activity.failedActions7d} tindakan gagal 7 hari terakhir`);
+    return { tenant, brand: tenant, license, subscription, evaluated, activity, issues };
   });
-  return res.json({ success: true, items });
+  return res.json({ success: true, plan: SINGLE_PLAN, items });
 });
 
 app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
@@ -898,7 +933,7 @@ app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
   if (!auth) return;
   const slug = String(req.body?.slug || '').trim().toLowerCase();
   const name = String(req.body?.name || '').trim().slice(0, 120);
-  const plan = String(req.body?.plan || 'standard').trim().slice(0, 50) || 'standard';
+  const plan = SINGLE_PLAN; // D-021: pilihan paket lain diabaikan server
   const months = Math.min(60, Math.max(1, Number(req.body?.months || 1)));
   const graceDays = Math.min(90, Math.max(0, Number(req.body?.grace_days ?? 7)));
   if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(slug) || !name || !Number.isFinite(months) || !Number.isFinite(graceDays)) {
@@ -924,11 +959,11 @@ app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
   }
   const expiresAt = new Date(Date.now() + months * 30 * 86400000).toISOString();
   const { error: tenantError } = await sb.from('tenants').insert([{ slug, name, status: 'active', is_platform_owner: false }]);
-  if (tenantError) return res.status(tenantError.code === '23505' ? 409 : 503).json({ success: false, message: tenantError.code === '23505' ? 'Slug tenant sudah dipakai.' : 'Tenant belum dapat dibuat.' });
+  if (tenantError) return res.status(tenantError.code === '23505' ? 409 : 503).json({ success: false, message: tenantError.code === '23505' ? 'Kode Brand sudah dipakai.' : 'Brand belum dapat dibuat.' });
   const { data: license, error: licenseError } = await sb.from('licenses')
     .insert([{ tenant_slug: slug, plan, status: 'active', expires_at: expiresAt, grace_days: graceDays }])
     .select('id').single();
-  if (licenseError) return res.status(503).json({ success: false, message: 'Tenant dibuat tetapi lisensi gagal; periksa panel pemilik.' });
+  if (licenseError) return res.status(503).json({ success: false, message: 'Brand dibuat tetapi lisensi gagal; periksa Panel Owner.' });
   await sb.from('subscriptions').insert([{ tenant_slug: slug, license_id: license.id, plan, status: 'active', current_period_end: expiresAt }]);
   let createdAdmin = null;
   if (pendingAdmin) {
@@ -939,12 +974,12 @@ app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
       is_active: true, session_version: 1, failed_login_count: 0, locked_until: null,
       must_change_password: true
     }]).select('id, username, tenant_id, role');
-    if (adminError) return res.status(409).json({ success: false, message: adminError.code==='23505' ? 'Username admin sudah digunakan. Buat username yang berbeda. Tenant dan lisensi sudah dibuat.' : 'Tenant dan lisensi dibuat, tetapi admin pelanggan gagal dibuat.' });
+    if (adminError) return res.status(409).json({ success: false, message: adminError.code==='23505' ? 'Username admin sudah digunakan. Buat username yang berbeda. Brand dan lisensi sudah dibuat.' : 'Brand dan lisensi dibuat, tetapi admin pelanggan gagal dibuat.' });
     createdAdmin = adminRows?.[0] || null;
   }
   licenseStatusCache.clear();
   await auditLog(req, { ...auth.user, role: auth.role, tenant_id: slug }, 'license.create', 'tenant', slug);
-  return res.status(201).json({ success: true, message: createdAdmin ? 'Tenant, lisensi, dan admin pelanggan dibuat.' : 'Tenant dan lisensi dibuat.', tenant: { slug, name, plan, expiresAt, graceDays }, admin: createdAdmin });
+  return res.status(201).json({ success: true, message: createdAdmin ? 'Brand, lisensi, dan admin pelanggan dibuat.' : 'Brand dan lisensi dibuat.', tenant: { slug, name, plan, expiresAt, graceDays }, admin: createdAdmin });
 });
 
 app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req, res) => {
@@ -953,11 +988,11 @@ app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req,
   const tenantSlug = String(req.params.tenantSlug || '').trim().toLowerCase();
   const action = req.params.action;
   if (!['extend', 'disable', 'activate'].includes(action)) return res.status(400).json({ success: false, message: 'Aksi lisensi tidak valid.' });
-  if (tenantSlug === DEFAULT_TENANT_SLUG && action === 'disable') return res.status(409).json({ success: false, message: 'Tenant induk PROSS INDO tidak dapat dinonaktifkan dari panel ini.' });
+  if (tenantSlug === DEFAULT_TENANT_SLUG && action === 'disable') return res.status(409).json({ success: false, message: 'Brand induk PROSS INDO tidak dapat dinonaktifkan dari panel ini.' });
   const sb = getSupabaseClient();
   const { data: license, error } = await sb.from('licenses').select('id,expires_at,status')
     .eq('tenant_slug', tenantSlug).order('created_at', { ascending: false }).limit(1).maybeSingle();
-  if (error || !license) return res.status(404).json({ success: false, message: 'Lisensi tenant tidak ditemukan.' });
+  if (error || !license) return res.status(404).json({ success: false, message: 'Lisensi Brand tidak ditemukan.' });
   let update;
   if (action === 'extend') {
     const months = Math.min(60, Math.max(1, Number(req.body?.months || 1)));
@@ -976,7 +1011,7 @@ app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req,
   await sb.from('tenants').update({ status: action === 'disable' ? 'disabled' : 'active', updated_at: new Date().toISOString() }).eq('slug', tenantSlug);
   licenseStatusCache.clear();
   await auditLog(req, { ...auth.user, role: auth.role, tenant_id: tenantSlug }, `license.${action}`, 'tenant', tenantSlug);
-  return res.json({ success: true, message: action === 'extend' ? 'Lisensi diperpanjang.' : action === 'disable' ? 'Lisensi dinonaktifkan.' : 'Lisensi diaktifkan.' });
+  return res.json({ success: true, message: action === 'extend' ? 'Lisensi diaktifkan/diperpanjang untuk pembayaran di luar aplikasi.' : action === 'disable' ? 'Lisensi dinonaktifkan.' : 'Lisensi diaktifkan.' });
 });
 
 app.use((req,res,next)=>{
@@ -1039,12 +1074,77 @@ export function validatePushSubscription(subscription) {
   return { endpoint, p256dh, auth };
 }
 
+// FCM native APK: nonaktif total bila kredensial Firebase belum dipasang.
+// Env: FIREBASE_SERVICE_ACCOUNT_JSON (JSON mentah atau base64) dan opsional
+// FIREBASE_PROJECT_ID. Kredensial tidak pernah dikirim ke client/dicatat.
+export function getFcmConfig(env = process.env) {
+  const raw = String(env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8'));
+    const projectId = String(env.FIREBASE_PROJECT_ID || parsed.project_id || '').trim();
+    if (!projectId || !parsed.client_email || !parsed.private_key) return null;
+    return { projectId, clientEmail: parsed.client_email, privateKey: parsed.private_key };
+  } catch { return null; }
+}
+export function validateFcmToken(token) {
+  const value = typeof token === 'string' ? token.trim() : '';
+  return /^[A-Za-z0-9_:.\-]{20,4096}$/.test(value) ? value : null;
+}
+let fcmAccessToken = { value: '', expiresAt: 0 };
+async function getFcmAccessToken(config) {
+  if (fcmAccessToken.value && Date.now() < fcmAccessToken.expiresAt - 60000) return fcmAccessToken.value;
+  const now = Math.floor(Date.now() / 1000);
+  const enc = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const unsigned = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({ iss: config.clientEmail, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(unsigned), config.privateKey).toString('base64url');
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${signature}` })
+  });
+  if (!response.ok) return '';
+  const data = await response.json().catch(() => ({}));
+  if (!data.access_token) return '';
+  fcmAccessToken = { value: data.access_token, expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000 };
+  return fcmAccessToken.value;
+}
+async function sendFcmToAdmins(sb, payload, tenantId, activeAdminIds) {
+  const config = getFcmConfig();
+  if (!config || !sb) return { sent: 0, skipped: true };
+  const { data: tokens, error } = await sb.from('fcm_tokens').select('id, admin_id, tenant_id, token');
+  if (error || !Array.isArray(tokens)) return { sent: 0, skipped: true };
+  const accessToken = await getFcmAccessToken(config).catch(() => '');
+  if (!accessToken) return { sent: 0, skipped: true };
+  let sent = 0;
+  await Promise.all(tokens
+    .filter((row) => activeAdminIds.has(String(row.admin_id)) && (normalizeTenantSlug(row.tenant_id) === normalizeTenantSlug(tenantId) || normalizeTenantSlug(row.tenant_id) === DEFAULT_TENANT_SLUG))
+    .map(async (row) => {
+      try {
+        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/messages:send`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: {
+            token: row.token,
+            notification: { title: String(payload.title || 'PROSS INDO'), body: String(payload.body || '') },
+            data: { url: String(payload.url || '/'), tag: String(payload.tag || 'prossindo') },
+            android: { priority: 'high', notification: { channel_id: 'prossindo_admin', tag: String(payload.tag || 'prossindo') } }
+          } })
+        });
+        if (response.ok) { sent += 1; return; }
+        const text = await response.text().catch(() => '');
+        if (response.status === 404 || text.includes('UNREGISTERED')) await sb.from('fcm_tokens').delete().eq('id', row.id);
+      } catch {}
+    }));
+  return { sent, skipped: false };
+}
+
 async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG) {
   try {
     const config = getPushConfig();
     const sb = getSupabaseClient();
-    if (!config.publicKey || !config.privateKey || !sb) return { sent: 0, skipped: true };
-    webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+    if (!sb) return { sent: 0, skipped: true };
+    const webConfigured = Boolean(config.publicKey && config.privateKey);
+    if (webConfigured) webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
     const [{ data: admins, error: adminError }, { data: subscriptions, error: subError }] = await Promise.all([
       sb.from('admins').select('id, tenant_id, role').eq('is_active', true).in('role', ['admin', 'super_admin']),
       sb.from('push_subscriptions').select('id, admin_id, tenant_id, endpoint, p256dh, auth')
@@ -1052,7 +1152,7 @@ async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG) {
     if (adminError || subError || !Array.isArray(admins) || !Array.isArray(subscriptions)) return { sent: 0, skipped: true };
     const activeAdminIds = new Set(admins.filter((admin) => normalizeTenantSlug(admin.tenant_id) === normalizeTenantSlug(tenantId) || (admin.role === 'super_admin' && normalizeTenantSlug(admin.tenant_id) === DEFAULT_TENANT_SLUG)).map((admin) => String(admin.id)));
     let sent = 0;
-    await Promise.all(subscriptions
+    if (webConfigured) await Promise.all(subscriptions
       .filter((sub) => activeAdminIds.has(String(sub.admin_id)) && (normalizeTenantSlug(sub.tenant_id) === normalizeTenantSlug(tenantId) || normalizeTenantSlug(sub.tenant_id) === DEFAULT_TENANT_SLUG))
       .map(async (sub) => {
         try {
@@ -1068,7 +1168,8 @@ async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG) {
           }
         }
       }));
-    return { sent, skipped: false };
+    const fcm = await sendFcmToAdmins(sb, payload, tenantId, activeAdminIds);
+    return { sent: sent + fcm.sent, skipped: !webConfigured && fcm.skipped };
   } catch {
     return { sent: 0, skipped: true };
   }
@@ -1078,7 +1179,7 @@ app.get('/api/push/config', sensitiveLimiter, async (req, res) => {
   const auth = await requireAdminAuth(req, res);
   if (!auth) return;
   const config = getPushConfig();
-  return res.json({ success: true, configured: Boolean(config.publicKey && config.privateKey), publicKey: config.publicKey || null });
+  return res.json({ success: true, configured: Boolean(config.publicKey && config.privateKey), fcmConfigured: Boolean(getFcmConfig()), publicKey: config.publicKey || null });
 });
 
 app.post('/api/push/subscribe', mutationLimiter, async (req, res) => {
@@ -1113,6 +1214,38 @@ app.post('/api/push/unsubscribe', mutationLimiter, async (req, res) => {
   if (error) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat dimatikan.' });
   await auditLog(req, { ...auth.user, role: auth.role }, 'push.unsubscribe', 'admin', auth.user.id);
   return res.json({ success: true, message: 'Notifikasi perangkat ini dimatikan.' });
+});
+
+app.post('/api/push/fcm/register', mutationLimiter, async (req, res) => {
+  const auth = await requireAdminAuth(req, res);
+  if (!auth) return;
+  const token = validateFcmToken(req.body?.token);
+  if (!token) return res.status(400).json({ success: false, message: 'Token notifikasi tidak valid.' });
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat diaktifkan.' });
+  const { error } = await sb.from('fcm_tokens').upsert([{
+    tenant_id: normalizeTenantSlug(auth.user.tenant_id),
+    admin_id: String(auth.user.id),
+    token,
+    user_agent: String(req.headers['user-agent'] || '').slice(0, 500),
+    updated_at: new Date().toISOString()
+  }], { onConflict: 'token' });
+  if (error) return res.status(503).json({ success: false, message: 'Notifikasi belum aktif. Migrasi FCM mungkin belum dijalankan.' });
+  await auditLog(req, { ...auth.user, role: auth.role }, 'push.fcm_register', 'admin', auth.user.id);
+  return res.json({ success: true, fcmConfigured: Boolean(getFcmConfig()), message: 'Token notifikasi aplikasi terdaftar.' });
+});
+
+app.post('/api/push/fcm/unregister', mutationLimiter, async (req, res) => {
+  const auth = await requireAdminAuth(req, res);
+  if (!auth) return;
+  const token = validateFcmToken(req.body?.token);
+  if (!token) return res.status(400).json({ success: false, message: 'Token notifikasi tidak valid.' });
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat dimatikan.' });
+  const { error } = await sb.from('fcm_tokens').delete().eq('token', token).eq('admin_id', String(auth.user.id));
+  if (error) return res.status(503).json({ success: false, message: 'Notifikasi belum dapat dimatikan.' });
+  await auditLog(req, { ...auth.user, role: auth.role }, 'push.fcm_unregister', 'admin', auth.user.id);
+  return res.json({ success: true, message: 'Token notifikasi aplikasi dicabut.' });
 });
 
 app.post('/api/push/test', mutationLimiter, async (req, res) => {

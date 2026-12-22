@@ -1,0 +1,43 @@
+plugins { id 'com.android.application' }
+// FCM hanya aktif bila google-services.json asli dipasang lokal (tidak di-commit).
+def fcmEnabled = file('google-services.json').exists()
+if (fcmEnabled) { apply plugin: 'com.google.gms.google-services' }
+android {
+    namespace 'app.prossindo.admin'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.prossindo.admin'
+        minSdk 26
+        targetSdk 35
+        versionCode 3
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        release {
+            // Diisi dari environment mesin build; tidak ada secret di repo.
+            storeFile System.getenv('PROSSINDO_KEYSTORE') ? file(System.getenv('PROSSINDO_KEYSTORE')) : null
+            storePassword System.getenv('PROSSINDO_KEYSTORE_PASSWORD')
+            keyAlias System.getenv('PROSSINDO_KEY_ALIAS') ?: 'prossindo-release'
+            keyPassword System.getenv('PROSSINDO_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('PROSSINDO_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    sourceSets {
+        main {
+            java.srcDirs = ['src/main/java'] + (fcmEnabled ? ['src/fcm/java'] : [])
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    if (fcmEnabled) {
+        implementation platform('com.google.firebase:firebase-bom:33.7.0')
+        implementation 'com.google.firebase:firebase-messaging'
+        implementation 'androidx.core:core-ktx:1.15.0'
+    }
+}

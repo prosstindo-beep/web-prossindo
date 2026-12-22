@@ -703,14 +703,14 @@ export default function App() {
   };
 
   const isOwnerUser = currentUser?.role === 'super_admin' && (currentUser.is_owner || (currentUser.tenant_id || 'pross-indo') === 'pross-indo');
-  const tenantName = license?.tenantName || (license?.tenantSlug === 'pross-indo' || !license ? 'PROSS INDO' : license.tenantSlug);
-  const returnToOwnerTenant = async () => {
+  const brandName = license?.tenantName || (license?.tenantSlug === 'pross-indo' || !license ? 'PROSS INDO' : license.tenantSlug);
+  const returnToOwnerBrand = async () => {
     const result = await setActiveTenantApi('pross-indo');
     if (result.success) {
-      window.location.hash = 'lisensi-tenant';
+      window.location.hash = 'panel-owner';
       window.location.reload();
     } else {
-      addToast(result.message || 'Belum dapat kembali ke tenant induk.', 'error');
+      addToast(result.message || 'Belum dapat kembali ke Brand induk.', 'error');
     }
   };
 
@@ -732,14 +732,14 @@ export default function App() {
           setCurrentView(view);
         }}
         onLogout={handleLogout}
-        tenantName={tenantName}
+        brandName={brandName}
       />
 
       {/* Main Content Areas based on currentView */}
       {isOwnerUser && license && !license.canUse && (
         <div className="bg-red-100 px-4 py-3 text-center text-sm font-semibold text-red-900" role="alert">
-          <span>Tenant {tenantName} sedang nonaktif/berakhir. Anda tetap dapat mengelola sebagai Owner.</span>{' '}
-          <button type="button" onClick={returnToOwnerTenant} className="min-h-11 rounded-lg bg-red-800 px-3 font-semibold text-white">Kembali ke tenant induk & Panel Lisensi</button>
+          <span>Brand {brandName} sedang nonaktif/berakhir. Anda tetap dapat mengelola sebagai Owner.</span>{' '}
+          <button type="button" onClick={returnToOwnerBrand} className="min-h-11 rounded-lg bg-red-800 px-3 font-semibold text-white">Kembali ke Brand induk & Panel Owner</button>
         </div>
       )}
       {license?.status === 'grace' && (
@@ -752,7 +752,7 @@ export default function App() {
           <section className="mx-auto max-w-md px-4 py-12">
             <div className="rounded-2xl border border-red-200 bg-white p-6 text-center">
               <h1 className="text-xl font-bold text-slate-900">Langganan berakhir</h1>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">Akses tenant {license.tenantSlug} sedang terkunci. Hubungi pemilik lisensi untuk perpanjangan, lalu muat ulang halaman.</p>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">Akses Brand ini sedang terkunci. Hubungi pemilik lisensi untuk perpanjangan, lalu muat ulang halaman.</p>
               <button type="button" onClick={handleLogout} className="mt-5 min-h-11 rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white">Keluar</button>
             </div>
           </section>
@@ -864,7 +864,7 @@ export default function App() {
             loading={dashboardLoading || catalogLoading}
             loadError={dashboardError || catalogError}
             auditLogs={auditLogs}
-            tenantName={tenantName}
+            brandName={brandName}
             onRetryLoad={() => { loadFreelancers(); loadAdminData(); }}
             onSaveFreelancer={handleSaveFreelancer}
             onDeleteFreelancer={handleDeleteFreelancer}
@@ -896,7 +896,7 @@ export default function App() {
         <footer className="border-t border-slate-200/80 bg-white py-6 mt-12">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-center text-xs text-slate-500">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-800">{tenantName}</span>
+              <span className="font-bold text-slate-800">{brandName}</span>
               <span>&bull;</span>
               <span>Katalog talent privat</span>
             </div>

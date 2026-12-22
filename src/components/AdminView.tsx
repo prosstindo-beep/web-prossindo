@@ -41,7 +41,7 @@ interface AdminViewProps {
   loading: boolean;
   loadError?: string | null;
   auditLogs?: AuditLogEntry[];
-  tenantName?: string;
+  brandName?: string;
   onRetryLoad?: () => void;
   onSaveFreelancer: (data: {
     id?: number | string;
@@ -88,7 +88,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   loading,
   loadError,
   auditLogs = [],
-  tenantName = 'PROSS INDO',
+  brandName = 'PROSS INDO',
   onRetryLoad,
   onSaveFreelancer,
   onDeleteFreelancer,
@@ -463,7 +463,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {isOwner ? 'SuperAdmin Owner' : `Admin ${currentUser.tenant_id || ''}`}
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-              Dashboard {tenantName}
+              Dashboard {brandName}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
               Kelola talent, member, dan lead WhatsApp.
@@ -504,7 +504,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Talent</a>
         <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Lead WhatsApp</a>
         <a href="#akun-saya" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Akun Saya</a>
-        {isOwner && <a href="#lisensi-tenant" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Panel Lisensi</a>}
+        {isOwner && <a href="#panel-owner" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Panel Owner</a>}
         {isTenantManager && <a href="#riwayat-tindakan" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Riwayat Tindakan</a>}
       </nav>
 
@@ -1096,7 +1096,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="block">
-                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Kode tenant pelanggan</span>
+                <span className="mb-1.5 block text-sm font-semibold text-slate-700">Kode Brand pelanggan</span>
                 <input type="text" required autoComplete="off" autoCapitalize="none" autoCorrect="off" value={adminTenantId} onChange={(e) => setAdminTenantId(e.target.value.toLowerCase())} placeholder="pelanggan-satu" className="min-h-11 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:border-blue-600" />
               </label>
               <label className="block">
@@ -1237,7 +1237,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {!isTenantManager && (
             <p className="mb-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              Anda mengelola member tenant Anda sendiri.
+              Anda mengelola member Brand Anda sendiri.
             </p>
           )}
 
