@@ -107,9 +107,6 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
-            <p className="text-[11px] text-slate-400 mt-1.5">
-              Login dilindungi batas percobaan dan penguncian sementara setelah kegagalan berulang.
-            </p>
           </div>
 
           <div className="pt-2">

@@ -395,7 +395,7 @@ test('panel lisensi refresh daftar dan punya menu dashboard', async () => {
   assert.match(panel, /Muat ulang/);
   assert.match(panel, /await load\(\)/);
   const admin = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
-  assert.match(admin, /href="#panel-owner"[^>]*>Panel Owner/);
+  assert.match(admin, /href="#panel-owner"[^>]*>Brand & Lisensi/);
 });
 
 
@@ -425,7 +425,7 @@ test('D-018 isolasi tenant Owner dan admin pelanggan', async () => {
     /pathTenant !== normalizeTenantSlug\(tenantId\)/
   ]) assert.match(server, pattern);
   const panel = await readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8');
-  assert.match(panel, /Buka Brand/);
+  assert.match(panel, /Pantau Katalog & Member/);
   assert.match(panel, /admin_username/);
 });
 
@@ -498,4 +498,193 @@ test('D-021 satu paket, istilah Brand, ringkasan Owner agregat', async () => {
   assert.match(panel, /Pembayaran dilakukan di luar aplikasi/);
   assert.doesNotMatch(panel, /paket|harga|Rp\s?\d/i);
   assert.doesNotMatch(panel + app + admin, /Panel Lisensi|Kelola tenant|Kode tenant|tenant induk|member tenant/);
+});
+
+test('buat Brand mobile: validasi jelas, kode otomatis, lisensi hilang dapat dipulihkan', async () => {
+  const [panel, server] = await Promise.all([
+    readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../server.js', import.meta.url), 'utf8')
+  ]);
+  assert.match(panel, /noValidate/);
+  assert.match(panel, /role="alert"/);
+  assert.match(panel, /Terisi otomatis dari nama/);
+  assert.match(panel, /wajib diisi berpasangan/);
+  assert.match(panel, /Password sementara admin wajib minimal 12 karakter/);
+  assert.match(server, /Nama Brand wajib diisi/);
+  assert.match(server, /Pemulihan Brand yang terbuat sebagian/);
+  assert.match(server, /requirePlatformOwner\(req, res\)/);
+});
+
+test('isolasi Brand: member talent WA lead persetujuan terikat sesi server', async () => {
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  // Admin pelanggan dipaksa Brand sendiri; hanya Owner boleh memilih Brand aktif.
+  assert.match(server, /if \(!isPlatformOwnerAuth\(auth\)\) return ownTenant/);
+  // Kelola Member + Kelola Talent + Lead: baca/insert/update/delete proxy disaring Brand.
+  assert.match(server, /select\(fields\.join\(','\)\)\.eq\('tenant_id', tenantId\)/);
+  assert.match(server, /records\.push\(\{ \.\.\.sanitized\.record, tenant_id: tenantId \}\)/);
+  assert.match(server, /\.update\(updateData\)\s*\n\s*\.eq\('tenant_id', tenantId\)/);
+  // tenant_id kiriman client ditolak allowlist insert/update.
+  assert.doesNotMatch(server, /allowedFields = .*tenant_id/);
+  // Nomor WhatsApp per Brand.
+  assert.match(server, /admin_config'\)\.select\('wa_number'\)\.eq\('tenant_id', tenantId\)/);
+  assert.match(server, /saveAppConfigToDb\(waNumber, tenantId\)|getAppConfigFromDb\(targetTenantForRequest/);
+  // Persetujuan member: antrean dan keputusan disaring Brand aktif/sesi.
+  assert.match(server, /member_login_requests'\)\s*\n\s*\.select\([^)]*\)\s*\n\s*\.eq\('tenant_id', tenantId\)/);
+  // Riwayat Tindakan dan audit per Brand.
+  assert.match(server, /query\.eq\('tenant_id', targetTenantForRequest\(req, adminAuth\)\)/);
+  // Foto talent: signed URL menolak path Brand lain.
+  assert.match(server, /signedImageUrl\(sb,v,row\.tenant_id/);
+});
+
+test('Owner tanpa operasional Brand; Admin Pelanggan tetap bisa Brand sendiri', async () => {
+  const [admin, app, server] = await Promise.all([
+    readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../server.js', import.meta.url), 'utf8')
+  ]);
+  assert.match(admin, /canOperateBrand = !isOwner && currentUser\.role === 'admin'/);
+  for (const anchor of ['kelola-member', 'kelola-talent', 'lead-whatsapp']) {
+    assert.match(admin, new RegExp(`canOperateBrand && <a href="#${anchor}"`));
+  }
+  assert.match(admin, /Pantau katalog dan member Brand/);
+  assert.match(app, /isOwner \? Promise\.resolve\(\{ data: \[\] as Member\[\]/);
+  assert.match(server, /OWNER_OPERATIONAL_TABLES = \['members', 'freelancers', 'wa_leads', 'admin_config'\]/);
+  assert.ok((server.match(/rejectOwnerOperational\(/g) || []).length >= 8);
+  assert.match(server, /Bagian operasional Brand hanya untuk Admin Pelanggan/);
+  // Panel Owner, Kelola Admin, audit tetap Owner; persetujuan menunggu keputusan.
+  assert.match(server, /app\.get\('\/api\/owner\/licenses'/);
+  assert.match(admin, /showApprovals = canOperateBrand/);
+});
+
+
+test('Persetujuan Member dan push operasional bukan bagian Owner', async () => {
+  const [admin, server] = await Promise.all([
+    readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../server.js', import.meta.url), 'utf8')
+  ]);
+  assert.match(admin, /showApprovals = canOperateBrand/);
+  assert.match(server, /app\.get\('\/api\/admin\/member-login-requests'[\s\S]{0,220}rejectOwnerOperational\(adminAuth, res\)/);
+  assert.match(server, /decideMemberLoginRequest[\s\S]{0,220}rejectOwnerOperational\(adminAuth, res\)/);
+  // Push persetujuan/lead hanya admin Brand terkait, bukan Owner/super_admin.
+  assert.match(server, /admin\.role === 'admin' && normalizeTenantSlug\(admin\.tenant_id\) === normalizeTenantSlug\(tenantId\)/);
+  assert.doesNotMatch(server, /super_admin' && normalizeTenantSlug\(admin\.tenant_id\) === DEFAULT_TENANT_SLUG/);
+  // Antrean persetujuan tetap disaring Brand sesi Admin Pelanggan.
+  assert.match(server, /member_login_requests'\)\s*\n\s*\.select\([^)]*\)\s*\n\s*\.eq\('tenant_id', tenantId\)/);
+});
+
+test('buat Brand atomik idempotent dan aktivasi kedaluwarsa memperpanjang', async () => {
+  const [panel, server, migration] = await Promise.all([
+    readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../server.js', import.meta.url), 'utf8'),
+    readFile(new URL('../supabase/migrations/20261223_create_brand_atomic.sql', import.meta.url), 'utf8')
+  ]);
+  assert.match(migration, /create or replace function public\.create_brand_with_license/);
+  assert.doesNotMatch(migration, /on conflict \(slug\) do update/);
+  assert.match(migration, /revoke all on function[\s\S]*from public, anon, authenticated/);
+  assert.match(migration, /grant execute[\s\S]*to service_role/);
+  assert.match(server, /sb\.rpc\('create_brand_with_license'/);
+  assert.match(server, /memerlukan migrasi database create_brand_with_license/);
+  assert.match(server, /Lisensi sudah kedaluwarsa\. Pilih lama perpanjangan/);
+  assert.match(server, /action === 'activate' && expired/);
+  assert.match(panel, /Perpanjang lisensi \{confirm\.name\}/);
+  assert.match(panel, /Tanggal berakhir baru/);
+  assert.match(panel, /Aktifkan kembali \(tanggal tetap\)/);
+  assert.match(panel, /isi username \+ password sementara berpasangan/);
+});
+
+
+test('P1-08..11 bentrok Brand, admin lama, fallback mati, audit Owner platform', async () => {
+  const [server, migration] = await Promise.all([
+    readFile(new URL('../server.js', import.meta.url), 'utf8'),
+    readFile(new URL('../supabase/migrations/20261223_create_brand_atomic.sql', import.meta.url), 'utf8')
+  ]);
+  assert.match(migration, /brand_platform_reserved/);
+  assert.match(migration, /raise exception 'brand_exists'/);
+  assert.match(migration, /raise exception 'admin_exists'/);
+  assert.doesNotMatch(migration, /on conflict \(slug\) do update/);
+  assert.doesNotMatch(migration, /set status = 'active', expires_at = greatest/);
+  assert.match(server, /Kode Brand sudah dipakai Brand lama/);
+  assert.match(server, /password baru tidak diterapkan\. Gunakan Kelola Admin/);
+  assert.match(server, /gagal tertutup/);
+  assert.doesNotMatch(server, /const rollback = async/);
+  assert.match(server, /isPlatformOwnerAuth\(adminAuth\)[\s\S]{0,300}action\.like\.license\.%/);
+  assert.match(server, /query\.eq\('tenant_id', targetTenantForRequest\(req, adminAuth\)\)/);
+});
+
+test('Owner pantau katalog/member lihat-saja dan Admin kelola akun sendiri', async () => {
+  const [panel, admin, server] = await Promise.all([
+    readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../server.js', import.meta.url), 'utf8')
+  ]);
+  assert.match(server, /app\.get\('\/api\/owner\/monitor'/);
+  assert.match(server, /readOnly: true/);
+  assert.match(server, /freelancers'\)\.select\([^)]*\)\.eq\('tenant_id', slug\)/);
+  assert.match(server, /members'\)\.select\('id,username,name,is_active,created_at,tenant_id'\)/);
+  assert.doesNotMatch(server, /owner\/monitor[\s\S]{0,900}email/);
+  assert.match(server, /owner\.brand\.rename/);
+  assert.match(panel, /Pantau Katalog & Member/);
+  assert.match(panel, /Email member tidak ditampilkan/);
+  assert.match(admin, /Kelola Akun Saya/);
+  // Ganti akun sendiri: password lama, bentrok global, sesi diterbitkan ulang, audit.
+  assert.match(server, /Password lama tidak cocok/);
+  assert.match(server, /Username admin sudah digunakan\. Buat username yang berbeda/);
+  assert.match(server, /admin\.credentials\.change/);
+  assert.match(server, /session_version: nextSessionVersion/);
+});
+
+test('dashboard Owner dan Admin Brand polos dan mudah dipindai', async () => {
+  const [admin, panel] = await Promise.all([
+    readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/LicensePanel.tsx', import.meta.url), 'utf8')
+  ]);
+  assert.match(admin, /Owner · pantau Brand dan atur lisensi/);
+  assert.match(admin, /Kelola Akses Admin\/Brand/);
+  assert.match(admin, /Brand & Lisensi/);
+  assert.doesNotMatch(admin, /bg-gradient/);
+  assert.doesNotMatch(panel, /bg-gradient|text-xl font-bold/);
+  assert.match(panel, /Lihat saja/);
+});
+
+test('P1-UI-01 kontrol notifikasi operasional tidak tampil untuk Owner', async () => {
+  const admin = await readFile(new URL('../src/components/AdminView.tsx', import.meta.url), 'utf8');
+  assert.match(admin, /\{canOperateBrand && <div className="order-8"><PwaPushControls \/><\/div>\}/);
+  assert.doesNotMatch(admin, /text-\[10px\]|text-\[11px\]/);
+});
+
+test('alur member: username salah jelas, benar menunggu persetujuan Admin Brand', async () => {
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /code: 'USERNAME_WRONG', message: 'Username salah\. Periksa username dari Admin Brand kamu\.'/);
+  assert.match(server, /memberLoginRequestLimiter = rateLimit\(\{\s*windowMs: 10 \* 60 \* 1000,\s*max: 5/);
+  // Permintaan hanya dibuat untuk member aktif tepat satu; notifikasi ke Brand member.
+  assert.match(server, /sendPushToAdmins\([\s\S]{0,400}tenantId\)/);
+  assert.match(server, /rejectOwnerOperational|Owner tidak dapat menyetujui|isPlatformOwnerAuth\(adminAuth\)/);
+});
+
+test('APK jalur utama Android, website/PWA cadangan penuh Admin Brand', async () => {
+  const controls = await readFile(new URL('../src/components/PwaPushControls.tsx', import.meta.url), 'utf8');
+  assert.match(controls, /gunakan APK PROSS INDO Admin dan izinkan notifikasi/);
+  assert.match(controls, /website\/PWA ini tetap berfungsi penuh/);
+  assert.match(controls, /Antrean Persetujuan Member di dashboard selalu menjadi cadangan/);
+});
+
+test('P1-MEMBER-02/03 tanpa Brand sebelum setuju dan batas tebakan berlapis', async () => {
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  const pending = server.slice(server.indexOf("status: 'pending',\n      message: MEMBER_LOGIN_REQUEST_MESSAGE"));
+  assert.doesNotMatch(pending.slice(0, 300), /tenant_id|tenant_name/);
+  assert.match(server, /memberLoginIpLimiter[\s\S]{0,200}max: 20/);
+  assert.match(server, /memberLoginDeviceLimiter[\s\S]{0,200}max: 10/);
+  assert.match(server, /memberLoginIpLimiter, memberLoginDeviceLimiter, memberLoginRequestLimiter/);
+  assert.match(server, /delayWrongUsername/);
+  assert.match(server, /Username tidak dikunci global/);
+});
+
+test('login member dan admin bersih tanpa penjelasan', async () => {
+  const [login, modals] = await Promise.all([
+    readFile(new URL('../src/components/LoginView.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/Modals.tsx', import.meta.url), 'utf8')
+  ]);
+  assert.match(login, /Masuk sebagai member/);
+  assert.doesNotMatch(login, /Sistem otomatis menemukan|Katalog talent privat|Masukkan username saja/);
+  assert.doesNotMatch(modals, /Login dilindungi batas percobaan/);
 });

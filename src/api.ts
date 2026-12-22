@@ -960,4 +960,12 @@ export const createTenantLicenseApi = (body: unknown) => ownerMutation('/api/own
 export const updateTenantLicenseApi = (slug: string, action: string, months = 1) =>
   ownerMutation(`/api/owner/licenses/${encodeURIComponent(slug)}/${action}`, { months });
 
+export async function fetchOwnerMonitorApi(slug: string): Promise<any> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/monitor?tenant_id=${encodeURIComponent(slug)}`, { credentials: 'include', headers: { Accept: 'application/json' } });
+    const data = await res.json().catch(() => ({}));
+    return { success: Boolean(res.ok && data.success), message: data.message, tenant: data.tenant, catalog: data.catalog || [], members: data.members || [] };
+  } catch { return { success: false, message: 'Terjadi kesalahan jaringan.', catalog: [], members: [] }; }
+}
+export const renameBrandApi = (slug: string, name: string) => ownerMutation(`/api/owner/tenants/${encodeURIComponent(slug)}/rename`, { name });
 export const setActiveTenantApi = (tenantId: string) => ownerMutation('/api/owner/active-tenant', { tenant_id: tenantId });

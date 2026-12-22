@@ -126,7 +126,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [adminPassword, setAdminPassword] = useState('');
   const [adminName, setAdminName] = useState('');
   const [adminUsername, setAdminUsername] = useState('');
-  const [adminTenantId, setAdminTenantId] = useState('pross-indo');
+  const [adminTenantId, setAdminTenantId] = useState(currentUser.active_tenant_id || currentUser.tenant_id || 'pross-indo');
   const [creatingAdmin, setCreatingAdmin] = useState(false);
 
   // Member Form state
@@ -152,6 +152,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const isOwner = currentUser.role === 'super_admin' && (currentUser.is_owner || (currentUser.tenant_id || 'pross-indo') === 'pross-indo');
   const isTenantManager = currentUser.role === 'admin' || isOwner;
+  // Keputusan Angga: operasional Brand hanya Admin Pelanggan; Owner tidak
+  // memakai Kelola Member/Talent/Lead/Nomor WhatsApp.
+  const canOperateBrand = !isOwner && currentUser.role === 'admin';
+  // Keputusan Angga: Persetujuan Member juga dihapus dari Owner.
+  const showApprovals = canOperateBrand;
 
   useEffect(() => {
     if (!isTenantManager) return;
@@ -455,21 +460,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   return (
-    <div className="animate-fadeIn mx-auto flex max-w-7xl flex-col gap-6 px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
+    <div className="mx-auto flex max-w-7xl flex-col gap-5 px-3 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8 lg:px-8">
       <section className="order-1 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="text-sm font-semibold text-blue-700">
-              {isOwner ? 'SuperAdmin Owner' : `Admin ${currentUser.tenant_id || ''}`}
+              {isOwner ? 'Owner · pantau Brand dan atur lisensi' : `Admin Brand · ${brandName}`}
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
               Dashboard {brandName}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Kelola talent, member, dan lead WhatsApp.
+              {isOwner ? 'Pantau katalog dan member Brand, kelola akses admin/Brand, dan lisensi.' : 'Kelola talent, member, dan lead WhatsApp.'}
             </p>
           </div>
-          <dl className="grid grid-cols-3 gap-3 text-left sm:min-w-[420px]">
+          {canOperateBrand && (<dl className="grid grid-cols-1 gap-3 text-left min-[380px]:grid-cols-3 sm:min-w-[420px]">
             <div className="rounded-xl bg-slate-50 p-3">
               <dt className="text-xs font-semibold text-slate-500">Talent</dt>
               <dd className="mt-1 text-2xl font-bold text-slate-900" aria-label={loading ? 'Memuat data' : undefined}>{loading ? '…' : freelancers.length}</dd>
@@ -482,7 +487,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <dt className="text-xs font-semibold text-slate-500">Lead WA</dt>
               <dd className="mt-1 text-2xl font-bold text-slate-900" aria-label={loading ? 'Memuat data' : undefined}>{loading ? '…' : waLeads.length}</dd>
             </div>
-          </dl>
+          </dl>)}
         </div>
       </section>
 
@@ -498,16 +503,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Menu cepat dashboard */}
       <nav aria-label="Menu dashboard" className="order-3 z-30 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 min-[430px]:grid-cols-3 sm:sticky sm:top-20 sm:flex sm:flex-wrap">
-        {isTenantManager && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member{memberLoginRequests.length ? ` (${memberLoginRequests.length})` : ''}</a>}
-        <a href="#kelola-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Member</a>
-        {isOwner && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Admin</a>}
-        <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Talent</a>
-        <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Lead WhatsApp</a>
-        <a href="#akun-saya" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Akun Saya</a>
-        {isOwner && <a href="#panel-owner" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Panel Owner</a>}
+        {showApprovals && <a href="#persetujuan-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-700 px-3 py-2.5 text-center text-[13px] font-semibold text-white">Persetujuan Member{memberLoginRequests.length ? ` (${memberLoginRequests.length})` : ''}</a>}
+        {canOperateBrand && <a href="#kelola-member" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Member</a>}
+        {isOwner && <a href="#kelola-admin" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Akses Admin/Brand</a>}
+        {canOperateBrand && <a href="#kelola-talent" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Talent</a>}
+        {canOperateBrand && <a href="#lead-whatsapp" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Lead WhatsApp</a>}
+        <a href="#akun-saya" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Kelola Akun</a>
+        {isOwner && <a href="#panel-owner" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Brand & Lisensi</a>}
         {isTenantManager && <a href="#riwayat-tindakan" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-slate-100 px-3 py-2.5 text-center text-[13px] font-semibold text-slate-800 hover:bg-slate-200">Riwayat Tindakan</a>}
       </nav>
 
+      {canOperateBrand && (<>
       {/* WhatsApp Configuration Bar */}
       <div className="order-8 flex flex-col rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
@@ -554,7 +560,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
-      {isTenantManager && (
+      </>)}
+      {showApprovals && (
         <div id="persetujuan-member" className="order-4 scroll-mt-24 rounded-2xl border border-blue-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="flex items-center gap-3">
@@ -565,7 +572,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <h3 className="font-bold text-slate-900 text-base">
                   Persetujuan login member ({memberLoginRequests.length})
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   Pastikan orangnya memang member yang Anda kenal. Kode hanya mencocokkan permintaan.
                 </p>
               </div>
@@ -581,7 +588,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
 
           {memberLoginRequests.length === 0 ? (
-            <div className="p-6 text-center text-slate-400 text-xs font-medium">
+            <div className="p-6 text-center text-slate-600 text-xs font-medium">
               Belum ada permintaan login member yang menunggu persetujuan.
             </div>
           ) : (
@@ -598,7 +605,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <div className="text-lg font-bold tracking-[0.18em]">{request.matching_code.slice(0, 3)} {request.matching_code.slice(3)}</div>
                     </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 leading-relaxed">
+                  <div className="text-xs text-slate-500 leading-relaxed">
                     <div>Waktu: {new Date(request.created_at).toLocaleString('id-ID')}</div>
                     <div>Kedaluwarsa: {new Date(request.expires_at).toLocaleTimeString('id-ID')}</div>
                     {request.ip_address && <div>IP: {request.ip_address}</div>}
@@ -631,7 +638,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      <div className="order-8"><PwaPushControls /></div>
+      {canOperateBrand && <div className="order-8"><PwaPushControls /></div>}
       {isOwner && <LicensePanel />}
       <div id="akun-saya" className="order-9 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
@@ -639,8 +646,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <KeyRound className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="font-bold text-slate-900 text-base">Ubah Kredensial Saya</h3>
-            <p className="text-[11px] text-slate-500">
+            <h3 className="font-bold text-slate-900 text-base">Kelola Akun Saya</h3>
+            <p className="text-xs text-slate-500">
               Username saat ini: <strong>{currentUser.username}</strong>. Password lama wajib diisi; sesi lain akan dicabut.
             </p>
           </div>
@@ -707,6 +714,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </form>
       </div>
 
+      {canOperateBrand && (<>
       {/* SECTION 1: KELOLA TALENTA FREELANCER (SUPABASE STORAGE) */}
       <div id="kelola-talent" className="order-6 grid scroll-mt-24 grid-cols-1 items-start gap-6 sm:scroll-mt-36 lg:grid-cols-12">
         {/* Form Tambah / Edit Talent */}
@@ -721,7 +729,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   {editingId ? 'Edit Data Talent' : 'Tambah Talent Baru'}
                 </h3>
                 {editingId && (
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs text-slate-500">
                     Mengubah ID: {editingId}
                   </p>
                 )}
@@ -838,7 +846,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <p className="text-xs font-bold text-slate-700">
                   Klik untuk pilih foto dari perangkat
                 </p>
-                <p className="text-[10px] text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 mt-0.5">
                   Format: JPEG, PNG, WEBP &bull; Maksimal 5MB per file
                 </p>
                 <input
@@ -857,7 +865,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
                   <div className="flex-1 leading-relaxed">
                     <p className="font-bold">Gagal Mengunggah Foto</p>
-                    <p className="text-[11px] text-red-600 mt-0.5">{uploadError}</p>
+                    <p className="text-xs text-red-600 mt-0.5">{uploadError}</p>
                   </div>
                   <button
                     type="button"
@@ -893,7 +901,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   {newImageFiles.map((item, idx) => (
                     <div key={`new-${idx}`} className="relative h-20 w-20 overflow-hidden rounded-xl border-2 border-blue-500">
                       <img src={item.image} alt="" className="w-full h-full object-cover" />
-                      <span className="absolute bottom-0 inset-x-0 bg-blue-600 text-white text-[11px] font-semibold text-center py-0.5">
+                      <span className="absolute bottom-0 inset-x-0 bg-blue-600 text-white text-xs font-semibold text-center py-0.5">
                         Baru
                       </span>
                       <button
@@ -949,14 +957,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <h3 className="font-bold text-slate-900 text-base">
                 Daftar Talent ({freelancers.length})
               </h3>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-xs text-slate-500">
                 Talent yang tampil di katalog member.
               </p>
             </div>
           </div>
 
           {freelancers.length === 0 ? (
-            <div className="p-8 text-center text-slate-400 text-xs font-medium">
+            <div className="p-8 text-center text-slate-600 text-xs font-medium">
               Belum ada talent. Isi formulir untuk menambahkan.
             </div>
           ) : (
@@ -1003,7 +1011,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="hidden overflow-x-auto sm:block">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                  <tr className="border-b border-slate-100 text-slate-600 font-bold uppercase tracking-wider text-xs">
                     <th className="pb-3 pr-3">Foto & Nama</th>
                     <th className="pb-3 px-3">Layanan</th>
                     <th className="pb-3 px-3">Lokasi</th>
@@ -1036,7 +1044,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           {f.location}
                         </td>
                         <td className="py-3 px-3">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
                             f.status === 'Available' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
                           }`}>
                             {f.archived_at ? 'Arsip' : f.status === 'Available' ? 'Tersedia' : 'Penuh'}
@@ -1072,8 +1080,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
+      </>)}
       {/* SECTION 2: KELOLA MEMBER (ADMIN & SUPERADMIN) DAN ADMIN (SUPERADMIN) */}
-      <div className={`order-5 grid grid-cols-1 ${isOwner ? 'lg:grid-cols-2' : 'max-w-3xl'} items-start gap-6`}>
+      <div className={`order-5 grid grid-cols-1 max-w-3xl items-start gap-6`}>
         {/* Kelola Akun Admin — hanya SuperAdmin */}
         {isOwner && (
         <div id="kelola-admin" className="order-2 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
@@ -1177,14 +1186,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <span className="break-words font-semibold text-slate-900">
                         {adm.name || adm.username}
                       </span>
-                      <span className={`rounded px-2 py-1 text-[11px] font-semibold text-white ${adm.role === 'super_admin' ? 'bg-blue-600' : 'bg-slate-500'}`}>
+                      <span className={`rounded px-2 py-1 text-xs font-semibold text-white ${adm.role === 'super_admin' ? 'bg-blue-600' : 'bg-slate-500'}`}>
                         {adm.role === 'super_admin' ? 'SuperAdmin' : 'Admin'}
                       </span>
-                      <span className={`rounded px-2 py-1 text-[11px] font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                      <span className={`rounded px-2 py-1 text-xs font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
                         {isActive ? 'Aktif' : 'Nonaktif'}
                       </span>
                       {isMe && (
-                        <span className="rounded px-2 py-1 text-[11px] font-semibold bg-slate-900 text-white">
+                        <span className="rounded px-2 py-1 text-xs font-semibold bg-slate-900 text-white">
                           Sesi Anda
                         </span>
                       )}
@@ -1222,7 +1231,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         )}
 
-        {/* Kelola Akun Member — Admin & SuperAdmin, hapus hanya SuperAdmin */}
+        {canOperateBrand && (<>
+        {/* Kelola Akun Member — Admin Pelanggan Brand sendiri */}
         <div id="kelola-member" className="order-1 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
           <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
@@ -1287,7 +1297,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {/* List Member */}
           <div className="max-h-[32rem] space-y-2 overflow-y-auto pr-1">
             {members.length === 0 ? (
-              <div className="p-6 text-center text-slate-400 text-xs">
+              <div className="p-6 text-center text-slate-600 text-xs">
                 Belum ada data member terdaftar.
               </div>
             ) : (
@@ -1301,7 +1311,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="break-words font-semibold text-slate-900">{m.name || m.username}</span>
-                        <span className={`rounded px-2 py-1 text-[11px] font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                        <span className={`rounded px-2 py-1 text-xs font-semibold ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
                           {isActive ? 'Aktif' : 'Nonaktif'}
                         </span>
                       </div>
@@ -1360,6 +1370,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             )}
           </div>
         </div>
+        </>)}
       </div>
 
       {isTenantManager && (
@@ -1391,6 +1402,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </section>
       )}
 
+      {canOperateBrand && (<>
       {/* SECTION 3: RIWAYAT LEAD WHATSAPP */}
       <div id="lead-whatsapp" className="order-7 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
@@ -1402,7 +1414,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <h3 className="font-bold text-slate-900 text-base">
                 Riwayat Lead ({waLeads.length})
               </h3>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-xs text-slate-500">
                 Log pengunjung & member yang telah menghubungi Admin WhatsApp via katalog
               </p>
             </div>
@@ -1419,7 +1431,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
 
         {waLeads.length === 0 ? (
-          <div className="p-8 text-center text-slate-400 text-xs font-medium">
+          <div className="p-8 text-center text-slate-600 text-xs font-medium">
             Belum ada data lead WhatsApp yang tercatat.
           </div>
         ) : (
@@ -1433,7 +1445,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <span className="text-[10px] text-slate-400 font-medium block">
+                      <span className="text-xs text-slate-600 font-medium block">
                         {lead.created_at ? new Date(lead.created_at).toLocaleString('id-ID') : '-'}
                       </span>
                       <h4 className="font-extrabold text-slate-900 text-sm mt-0.5">
@@ -1453,13 +1465,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                   <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/50">
                     <div>
-                      <span className="text-[10px] text-slate-400 block">Talenta Tujuan:</span>
+                      <span className="text-xs text-slate-600 block">Talenta Tujuan:</span>
                       <span className="font-bold text-blue-600 text-xs truncate block">
                         {lead.talent_name}
                       </span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block">Layanan:</span>
+                      <span className="text-xs text-slate-600 block">Layanan:</span>
                       <span className="font-medium text-slate-700 text-xs truncate block">
                         {lead.service}
                       </span>
@@ -1467,14 +1479,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </div>
 
                   {lead.reference && (
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/60 text-[11px] text-slate-600 leading-relaxed">
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/60 text-xs text-slate-600 leading-relaxed">
                       <span className="font-semibold text-slate-700 block mb-0.5">Catatan / Kebutuhan:</span>
                       {lead.reference}
                     </div>
                   )}
 
                   <div className="pt-1 flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                       <CheckCircle2 className="w-3 h-3" />
                       {lead.archived_at ? 'Arsip' : 'Terkirim ke WA'}
                     </span>
@@ -1487,7 +1499,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                  <tr className="border-b border-slate-100 text-slate-600 font-bold uppercase tracking-wider text-xs">
                     <th className="pb-3 pr-3">Waktu</th>
                     <th className="pb-3 px-3">Nama Pengirim</th>
                     <th className="pb-3 px-3">Talenta Tujuan</th>
@@ -1500,7 +1512,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {waLeads.map((lead) => (
                     <tr key={lead.id || `${lead.member_name}-${lead.talent_name}`} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 pr-3 text-slate-400 whitespace-nowrap">
+                      <td className="py-3 pr-3 text-slate-600 whitespace-nowrap">
                         {lead.created_at ? new Date(lead.created_at).toLocaleString('id-ID') : '-'}
                       </td>
                       <td className="py-3 px-3 font-bold text-slate-900 whitespace-nowrap">
@@ -1516,7 +1528,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         {lead.reference}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                           <CheckCircle2 className="w-3 h-3" />
                           {lead.archived_at ? 'Arsip' : 'Terkirim ke WA'}
                         </span>
@@ -1541,6 +1553,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
       </div>
 
+      </>)}
       {/* Modal Konfirmasi Hapus Data (Aman, Iframe-friendly) */}
       {approveConfirmation && (
         <div ref={approveModalRef} tabIndex={-1} className="modal-safe-padding animate-fadeIn fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 outline-none" role="dialog" aria-modal="true" aria-labelledby="approve-member-title">
@@ -1614,7 +1627,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <h3 id="delete-confirm-title" className="font-extrabold text-slate-900 text-base">
                     Konfirmasi Hapus Data
                   </h3>
-                  <p className="text-[11px] text-slate-500 capitalize">
+                  <p className="text-xs text-slate-500 capitalize">
                     {deleteConfirmation.type === 'talent' ? 'Hapus Talent dari Database' :
                      deleteConfirmation.type === 'admin' ? 'Hapus Akun Admin' :
                      deleteConfirmation.type === 'member' ? 'Hapus Akun Member' : 'Hapus Riwayat Lead'}
@@ -1626,7 +1639,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 type="button"
                 onClick={() => !deletingConfirm && setDeleteConfirmation(null)}
                 disabled={deletingConfirm}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition-colors"
+                className="p-1.5 text-slate-600 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1637,7 +1650,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Apakah Anda yakin ingin menghapus <strong className="text-slate-900 font-bold break-all">{deleteConfirmation.name}</strong> dari database Supabase?
               </p>
               {deleteConfirmation.type === 'talent' && (
-                <p className="mt-2 text-[11px] text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-100">
+                <p className="mt-2 text-xs text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-100">
                   Berkas foto terkait di Supabase Storage (bucket <em>freelancer-images</em>) juga akan dibersihkan secara otomatis.
                 </p>
               )}

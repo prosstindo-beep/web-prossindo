@@ -141,6 +141,34 @@ const memberLoginRequestLimiter = rateLimit({
   }
 });
 
+const memberLoginIpLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => crypto.createHash('sha256').update(`ip:${ipKeyGenerator(req.ip || 'unknown-ip')}`).digest('hex'),
+  validate: { xForwardedForHeader: false, forwardedHeader: false, trustProxy: false },
+  message: { success: false, message: 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.' }
+});
+const memberLoginDeviceLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => crypto.createHash('sha256').update(`device:${typeof req.body?.device_id === 'string' ? req.body.device_id : 'invalid-device'}`).digest('hex'),
+  validate: { xForwardedForHeader: false, forwardedHeader: false, trustProxy: false },
+  message: { success: false, message: 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.' }
+});
+// Perlambatan bertahap untuk username salah, per IP+perangkat saja.
+// Username tidak dikunci global agar member sah tidak ikut terkunci.
+const wrongUsernameAttempts = new Map();
+async function delayWrongUsername(req) {
+  const key = crypto.createHash('sha256')
+    .update(`${ipKeyGenerator(req.ip || 'unknown-ip')}:${typeof req.body?.device_id === 'string' ? req.body.device_id : ''}`)
+    .digest('hex');
+  const now = Date.now();
+  const entry = wrongUsernameAttempts.get(key);
+  const count = entry && now - entry.at < 10 * 60 * 1000 ? entry.count + 1 : 1;
+  wrongUsernameAttempts.set(key, { count, at: now });
+  if (wrongUsernameAttempts.size > 5000) wrongUsernameAttempts.clear();
+  const delayMs = Math.min(2000, (count - 1) * 250);
+  if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
 const memberLoginStatusLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 60,
@@ -767,6 +795,15 @@ async function requireAdminAuth(req, res, { superOnly = false, allowMustChangePa
   return auth;
 }
 
+// Keputusan Angga: operasional Brand (member/talent/lead/nomor WA) hanya
+// Admin Pelanggan. Owner hanya Panel Owner, Kelola Admin, Akun Saya, audit,
+// dan agregat aman Panel Owner. Persetujuan Member juga bukan bagian Owner.
+const OWNER_OPERATIONAL_TABLES = ['members', 'freelancers', 'wa_leads', 'admin_config'];
+function rejectOwnerOperational(auth, res) {
+  if (!isPlatformOwnerAuth(auth)) return false;
+  res.status(403).json({ success: false, data: null, error: { message: 'Bagian operasional Brand hanya untuk Admin Pelanggan Brand tersebut.' }, message: 'Bagian operasional Brand hanya untuk Admin Pelanggan Brand tersebut.' });
+  return true;
+}
 function targetTenantForRequest(req, auth) {
   const requested = req.query?.tenant_id || req.query?.tenant || req.body?.tenant_id || req.body?.tenant_slug;
   const active = parseCookies(req).prossindo_active_tenant;
@@ -928,20 +965,62 @@ app.get('/api/owner/licenses', sensitiveLimiter, async (req, res) => {
   return res.json({ success: true, plan: SINGLE_PLAN, items });
 });
 
+// Pantau lihat-saja khusus Owner: katalog + member Brand terpilih.
+// Tanpa email member, tanpa mutasi. Mutasi operasional Owner tetap 403.
+app.get('/api/owner/monitor', sensitiveLimiter, async (req, res) => {
+  const auth = await requirePlatformOwner(req, res);
+  if (!auth) return;
+  const slug = normalizeTenantSlug(req.query?.tenant_id || req.query?.tenant_slug, '');
+  if (!slug) return res.status(400).json({ success: false, message: 'Pilih Brand yang akan dipantau.' });
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Database belum terkonfigurasi.' });
+  const { data: tenant } = await sb.from('tenants').select('slug,name,status').eq('slug', slug).maybeSingle();
+  if (!tenant) return res.status(404).json({ success: false, message: 'Brand tidak ditemukan.' });
+  const [{ data: catalog, error: catalogError }, { data: members, error: memberError }] = await Promise.all([
+    sb.from('freelancers').select('id,name,location,status,service,description,images,archived_at,tenant_id').eq('tenant_id', slug).order('created_at', { ascending: false }).limit(200),
+    sb.from('members').select('id,username,name,is_active,created_at,tenant_id').eq('tenant_id', slug).order('created_at', { ascending: false }).limit(200)
+  ]);
+  if (catalogError || memberError) return res.status(503).json({ success: false, message: 'Data pantauan belum dapat dimuat.' });
+  return res.json({
+    success: true, readOnly: true, tenant,
+    catalog: await signFreelancerImages(sb, catalog || []),
+    members: (members || []).map((m) => ({ id: m.id, username: m.username, name: m.name, is_active: m.is_active, created_at: m.created_at }))
+  });
+});
+
+// Ubah nama Brand (Kode Brand tidak diubah: terikat data, lisensi, sesi).
+app.post('/api/owner/tenants/:tenantSlug/rename', mutationLimiter, async (req, res) => {
+  const auth = await requirePlatformOwner(req, res);
+  if (!auth) return;
+  const slug = normalizeTenantSlug(req.params.tenantSlug, '');
+  const name = String(req.body?.name || '').trim().slice(0, 120);
+  if (!slug || !name) return res.status(400).json({ success: false, message: 'Nama Brand wajib diisi.' });
+  if (slug === DEFAULT_TENANT_SLUG) return res.status(409).json({ success: false, message: 'Nama Brand induk tidak diubah dari panel ini.' });
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Database belum terkonfigurasi.' });
+  const { data, error } = await sb.from('tenants').update({ name, updated_at: new Date().toISOString() }).eq('slug', slug).eq('is_platform_owner', false).select('slug,name,status');
+  if (error || !data?.length) return res.status(404).json({ success: false, message: 'Brand tidak ditemukan.' });
+  await auditLog(req, { ...auth.user, role: auth.role, tenant_id: slug }, 'owner.brand.rename', 'tenant', slug);
+  return res.json({ success: true, message: `Nama Brand diubah menjadi ${name}. Kode Brand tetap ${slug}.`, tenant: data[0] });
+});
+
 app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
   const auth = await requirePlatformOwner(req, res);
   if (!auth) return;
-  const slug = String(req.body?.slug || '').trim().toLowerCase();
+  const slug = String(req.body?.slug || '').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '');
   const name = String(req.body?.name || '').trim().slice(0, 120);
   const plan = SINGLE_PLAN; // D-021: pilihan paket lain diabaikan server
   const months = Math.min(60, Math.max(1, Number(req.body?.months || 1)));
   const graceDays = Math.min(90, Math.max(0, Number(req.body?.grace_days ?? 7)));
-  if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(slug) || !name || !Number.isFinite(months) || !Number.isFinite(graceDays)) {
-    return res.status(400).json({ success: false, message: 'Slug, nama, masa, atau tenggang lisensi tidak valid.' });
-  }
+  if (!name) return res.status(400).json({ success: false, message: 'Nama Brand wajib diisi.' });
+  if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(slug)) return res.status(400).json({ success: false, message: 'Kode Brand wajib minimal 2 karakter: huruf kecil, angka, atau strip. Contoh: brand-satu.' });
+  if (!Number.isFinite(months) || !Number.isFinite(graceDays)) return res.status(400).json({ success: false, message: 'Masa lisensi atau tenggang tidak valid.' });
   const sb = getSupabaseClient();
   if (!sb) return res.status(503).json({ success:false, message:'Database belum terkonfigurasi.' });
   let pendingAdmin = null;
+  if (Boolean(req.body?.admin_username) !== Boolean(req.body?.admin_password)) {
+    return res.status(400).json({ success:false, message:'Username dan password sementara admin Brand wajib diisi berpasangan, atau kosongkan keduanya.' });
+  }
   if (req.body?.admin_username || req.body?.admin_password) {
     const adminUsername = normalizeUsername(req.body.admin_username);
     const adminName = String(req.body.admin_name || adminUsername || '').trim().slice(0, 100);
@@ -950,36 +1029,47 @@ app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
     if (passwordError || !adminName || adminEmail === undefined) {
       return res.status(400).json({ success:false, message:passwordError || 'Data admin pelanggan tidak valid.' });
     }
-    const { data: owners, error: ownerError } = await sb.from('admins').select('id,username').ilike('username', escapeLikePattern(adminUsername));
+    const { data: owners, error: ownerError } = await sb.from('admins').select('id,username,tenant_id').ilike('username', escapeLikePattern(adminUsername));
     if (ownerError || !Array.isArray(owners)) return res.status(503).json({ success:false, message:'Gagal memeriksa username admin.' });
-    if (owners.some(a=>String(a.username||'').trim().toLowerCase()===adminUsername)) {
+    if (owners.some(a=>String(a.username||'').trim().toLowerCase()===adminUsername && normalizeTenantSlug(a.tenant_id)!==slug)) {
       return res.status(409).json({ success:false, message:'Username admin sudah digunakan. Buat username yang berbeda.' });
     }
     pendingAdmin = { adminUsername, adminName, adminEmail };
   }
   const expiresAt = new Date(Date.now() + months * 30 * 86400000).toISOString();
-  const { error: tenantError } = await sb.from('tenants').insert([{ slug, name, status: 'active', is_platform_owner: false }]);
-  if (tenantError) return res.status(tenantError.code === '23505' ? 409 : 503).json({ success: false, message: tenantError.code === '23505' ? 'Kode Brand sudah dipakai.' : 'Brand belum dapat dibuat.' });
-  const { data: license, error: licenseError } = await sb.from('licenses')
-    .insert([{ tenant_slug: slug, plan, status: 'active', expires_at: expiresAt, grace_days: graceDays }])
-    .select('id').single();
-  if (licenseError) return res.status(503).json({ success: false, message: 'Brand dibuat tetapi lisensi gagal; periksa Panel Owner.' });
-  await sb.from('subscriptions').insert([{ tenant_slug: slug, license_id: license.id, plan, status: 'active', current_period_end: expiresAt }]);
-  let createdAdmin = null;
-  if (pendingAdmin) {
-    const { adminUsername, adminName, adminEmail } = pendingAdmin;
-    const { data: adminRows, error: adminError } = await sb.from('admins').insert([{
-      tenant_id: slug, username: adminUsername, email: adminEmail, name: adminName,
-      password_hash: await bcrypt.hash(req.body.admin_password, 12), role: 'admin',
-      is_active: true, session_version: 1, failed_login_count: 0, locked_until: null,
-      must_change_password: true
-    }]).select('id, username, tenant_id, role');
-    if (adminError) return res.status(409).json({ success: false, message: adminError.code==='23505' ? 'Username admin sudah digunakan. Buat username yang berbeda. Brand dan lisensi sudah dibuat.' : 'Brand dan lisensi dibuat, tetapi admin pelanggan gagal dibuat.' });
-    createdAdmin = adminRows?.[0] || null;
+  const passwordHash = pendingAdmin ? await bcrypt.hash(req.body.admin_password, 12) : null;
+  // Jalur utama: satu transaksi database (RPC). Retry slug sama melengkapi
+  // data sebagian lama tanpa menggandakan.
+  const rpc = await sb.rpc('create_brand_with_license', {
+    p_slug: slug, p_name: name, p_months: Math.round(months), p_grace_days: Math.round(graceDays),
+    p_admin_username: pendingAdmin?.adminUsername || null,
+    p_admin_name: pendingAdmin?.adminName || null,
+    p_admin_email: pendingAdmin?.adminEmail || null,
+    p_admin_password_hash: passwordHash
+  });
+  if (!rpc.error && rpc.data) {
+    licenseStatusCache.clear();
+    await auditLog(req, { ...auth.user, role: auth.role, tenant_id: slug }, 'license.create', 'tenant', slug);
+    const createdAdmin = rpc.data.admin_id ? { id: rpc.data.admin_id, username: rpc.data.admin_username, tenant_id: slug, role: 'admin' } : null;
+    return res.status(201).json({ success: true, message: createdAdmin ? 'Brand, lisensi aktif, dan admin pelanggan dibuat.' : 'Brand dan lisensi aktif dibuat.', tenant: { slug, name, plan, expiresAt: rpc.data.expires_at || expiresAt, graceDays }, admin: createdAdmin });
   }
-  licenseStatusCache.clear();
-  await auditLog(req, { ...auth.user, role: auth.role, tenant_id: slug }, 'license.create', 'tenant', slug);
-  return res.status(201).json({ success: true, message: createdAdmin ? 'Brand, lisensi, dan admin pelanggan dibuat.' : 'Brand dan lisensi dibuat.', tenant: { slug, name, plan, expiresAt, graceDays }, admin: createdAdmin });
+  if (rpc.error && /brand_platform_reserved/.test(rpc.error.message || '')) {
+    return res.status(409).json({ success: false, message: 'Kode Brand itu milik Brand induk/platform dan tidak dapat dibuat ulang.' });
+  }
+  if (rpc.error && /brand_exists/.test(rpc.error.message || '')) {
+    return res.status(409).json({ success: false, message: 'Kode Brand sudah dipakai Brand lama. Nama, status, dan lisensinya tidak diubah. Gunakan daftar Brand di Panel Owner untuk aktivasi/perpanjangan.' });
+  }
+  if (rpc.error && /admin_exists/.test(rpc.error.message || '')) {
+    return res.status(409).json({ success: false, message: 'Admin dengan username itu sudah ada di Brand ini, jadi password baru tidak diterapkan. Gunakan Kelola Admin untuk reset password atau mengaktifkan admin tersebut.' });
+  }
+  if (rpc.error && /admin_username_taken|23505/.test(`${rpc.error.message || ''} ${rpc.error.code || ''}`)) {
+    return res.status(409).json({ success: false, message: 'Username admin sudah digunakan. Buat username yang berbeda.' });
+  }
+  const rpcMissing = rpc.error && /create_brand_with_license|PGRST202|42883/.test(`${rpc.error.message || ''} ${rpc.error.code || ''}`);
+  if (!rpcMissing) return res.status(503).json({ success: false, message: 'Brand belum dapat dibuat. Tidak ada data sebagian yang ditinggalkan; coba lagi.' });
+  // P1-10: tanpa RPC atomik, gagal tertutup. Jalur cadangan lama dapat
+  // menghapus/mengubah data lama, jadi tidak dipakai.
+  return res.status(503).json({ success: false, message: 'Pembuatan Brand memerlukan migrasi database create_brand_with_license. Brand belum dibuat dan tidak ada data yang diubah.' });
 });
 
 app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req, res) => {
@@ -990,11 +1080,24 @@ app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req,
   if (!['extend', 'disable', 'activate'].includes(action)) return res.status(400).json({ success: false, message: 'Aksi lisensi tidak valid.' });
   if (tenantSlug === DEFAULT_TENANT_SLUG && action === 'disable') return res.status(409).json({ success: false, message: 'Brand induk PROSS INDO tidak dapat dinonaktifkan dari panel ini.' });
   const sb = getSupabaseClient();
-  const { data: license, error } = await sb.from('licenses').select('id,expires_at,status')
+  let { data: license, error } = await sb.from('licenses').select('id,expires_at,status')
     .eq('tenant_slug', tenantSlug).order('created_at', { ascending: false }).limit(1).maybeSingle();
-  if (error || !license) return res.status(404).json({ success: false, message: 'Lisensi Brand tidak ditemukan.' });
+  if (error) return res.status(503).json({ success: false, message: 'Lisensi Brand belum dapat dibaca.' });
+  if (!license) {
+    // Pemulihan Brand yang terbuat sebagian: aktivasi membuat lisensi baru.
+    const { data: tenant } = await sb.from('tenants').select('slug').eq('slug', tenantSlug).maybeSingle();
+    if (!tenant || action === 'disable') return res.status(404).json({ success: false, message: 'Brand tidak ditemukan.' });
+    const created = await sb.from('licenses').insert([{ tenant_slug: tenantSlug, plan: SINGLE_PLAN, status: 'disabled', expires_at: new Date().toISOString(), grace_days: 7 }]).select('id,expires_at,status').single();
+    if (created.error || !created.data) return res.status(503).json({ success: false, message: 'Lisensi Brand belum dapat dibuat.' });
+    license = created.data;
+    await sb.from('subscriptions').insert([{ tenant_slug: tenantSlug, license_id: license.id, plan: SINGLE_PLAN, status: 'disabled', current_period_end: license.expires_at }]);
+  }
   let update;
-  if (action === 'extend') {
+  const expired = license.expires_at && new Date(license.expires_at).getTime() <= Date.now();
+  if (action === 'activate' && expired && !req.body?.months) {
+    return res.status(400).json({ success: false, message: 'Lisensi sudah kedaluwarsa. Pilih lama perpanjangan dulu agar tanggal berakhir baru jelas.' });
+  }
+  if (action === 'extend' || (action === 'activate' && expired)) {
     const months = Math.min(60, Math.max(1, Number(req.body?.months || 1)));
     const base = Math.max(Date.now(), license.expires_at ? new Date(license.expires_at).getTime() : Date.now());
     update = { status: 'active', expires_at: new Date(base + months * 30 * 86400000).toISOString(), updated_at: new Date().toISOString() };
@@ -1011,7 +1114,7 @@ app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req,
   await sb.from('tenants').update({ status: action === 'disable' ? 'disabled' : 'active', updated_at: new Date().toISOString() }).eq('slug', tenantSlug);
   licenseStatusCache.clear();
   await auditLog(req, { ...auth.user, role: auth.role, tenant_id: tenantSlug }, `license.${action}`, 'tenant', tenantSlug);
-  return res.json({ success: true, message: action === 'extend' ? 'Lisensi diaktifkan/diperpanjang untuk pembayaran di luar aplikasi.' : action === 'disable' ? 'Lisensi dinonaktifkan.' : 'Lisensi diaktifkan.' });
+  return res.json({ success: true, message: action === 'extend' || expired ? `Lisensi aktif sampai ${new Date(update.expires_at).toLocaleDateString('id-ID')}.` : action === 'disable' ? 'Lisensi dinonaktifkan.' : 'Lisensi diaktifkan.' });
 });
 
 app.use((req,res,next)=>{
@@ -1108,7 +1211,7 @@ async function getFcmAccessToken(config) {
   fcmAccessToken = { value: data.access_token, expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000 };
   return fcmAccessToken.value;
 }
-async function sendFcmToAdmins(sb, payload, tenantId, activeAdminIds) {
+async function sendFcmToAdmins(sb, payload, tenantId, activeAdminIds, onlyAdminId = null) {
   const config = getFcmConfig();
   if (!config || !sb) return { sent: 0, skipped: true };
   const { data: tokens, error } = await sb.from('fcm_tokens').select('id, admin_id, tenant_id, token');
@@ -1117,7 +1220,7 @@ async function sendFcmToAdmins(sb, payload, tenantId, activeAdminIds) {
   if (!accessToken) return { sent: 0, skipped: true };
   let sent = 0;
   await Promise.all(tokens
-    .filter((row) => activeAdminIds.has(String(row.admin_id)) && (normalizeTenantSlug(row.tenant_id) === normalizeTenantSlug(tenantId) || normalizeTenantSlug(row.tenant_id) === DEFAULT_TENANT_SLUG))
+    .filter((row) => activeAdminIds.has(String(row.admin_id)) && (onlyAdminId || normalizeTenantSlug(row.tenant_id) === normalizeTenantSlug(tenantId)))
     .map(async (row) => {
       try {
         const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/messages:send`, {
@@ -1138,7 +1241,7 @@ async function sendFcmToAdmins(sb, payload, tenantId, activeAdminIds) {
   return { sent, skipped: false };
 }
 
-async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG) {
+async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG, onlyAdminId = null) {
   try {
     const config = getPushConfig();
     const sb = getSupabaseClient();
@@ -1150,10 +1253,10 @@ async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG) {
       sb.from('push_subscriptions').select('id, admin_id, tenant_id, endpoint, p256dh, auth')
     ]);
     if (adminError || subError || !Array.isArray(admins) || !Array.isArray(subscriptions)) return { sent: 0, skipped: true };
-    const activeAdminIds = new Set(admins.filter((admin) => normalizeTenantSlug(admin.tenant_id) === normalizeTenantSlug(tenantId) || (admin.role === 'super_admin' && normalizeTenantSlug(admin.tenant_id) === DEFAULT_TENANT_SLUG)).map((admin) => String(admin.id)));
+    const activeAdminIds = new Set(admins.filter((admin) => onlyAdminId ? String(admin.id) === String(onlyAdminId) : admin.role === 'admin' && normalizeTenantSlug(admin.tenant_id) === normalizeTenantSlug(tenantId)).map((admin) => String(admin.id)));
     let sent = 0;
     if (webConfigured) await Promise.all(subscriptions
-      .filter((sub) => activeAdminIds.has(String(sub.admin_id)) && (normalizeTenantSlug(sub.tenant_id) === normalizeTenantSlug(tenantId) || normalizeTenantSlug(sub.tenant_id) === DEFAULT_TENANT_SLUG))
+      .filter((sub) => activeAdminIds.has(String(sub.admin_id)) && (onlyAdminId || normalizeTenantSlug(sub.tenant_id) === normalizeTenantSlug(tenantId)))
       .map(async (sub) => {
         try {
           await webPush.sendNotification(
@@ -1168,7 +1271,7 @@ async function sendPushToAdmins(payload, tenantId = DEFAULT_TENANT_SLUG) {
           }
         }
       }));
-    const fcm = await sendFcmToAdmins(sb, payload, tenantId, activeAdminIds);
+    const fcm = await sendFcmToAdmins(sb, payload, tenantId, activeAdminIds, onlyAdminId);
     return { sent: sent + fcm.sent, skipped: !webConfigured && fcm.skipped };
   } catch {
     return { sent: 0, skipped: true };
@@ -1256,7 +1359,7 @@ app.post('/api/push/test', mutationLimiter, async (req, res) => {
     body: 'Notifikasi uji berhasil. Dashboard siap menerima pemberitahuan.',
     tag: 'prossindo-test',
     url: '/?dashboard=approval'
-  }, targetTenantForRequest(req, auth));
+  }, targetTenantForRequest(req, auth), auth.user.id);
   if (result.skipped) return res.status(503).json({ success: false, message: 'Push belum terkonfigurasi atau belum ada langganan aktif.' });
   return res.json({ success: true, sent: result.sent, message: 'Notifikasi uji dikirim.' });
 });
@@ -1345,6 +1448,8 @@ app.get('/api/config', (req, res) => {
 
 // Mengambil konfigurasi WhatsApp langsung dari tabel admin_config Supabase
 app.get('/api/config/wa', sensitiveLimiter, async (req, res) => {
+  const ownerCheck = await verifyAdminAuth(req);
+  if (ownerCheck && rejectOwnerOperational(ownerCheck, res)) return;
   const auth = await verifyAnyAuth(req);
   if (!auth) return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi aktif diperlukan.' });
   try {
@@ -1363,6 +1468,7 @@ app.post('/api/config/wa', mutationLimiter, async (req, res) => {
   if (!adminAuth) {
     return res.status(401).json({ success: false, message: 'Akses ditolak. Sesi admin aktif diperlukan.' });
   }
+  if (rejectOwnerOperational(adminAuth, res)) return;
   const tenantId = targetTenantForRequest(req, adminAuth);
   if (!canPerformAdminUpdate(adminAuth.role, 'admin_config', { wa_number: true }, true)) {
     return res.status(403).json({ success: false, message: 'Nomor WhatsApp hanya dapat diubah pengelola tenant.' });
@@ -1500,10 +1606,16 @@ app.get('/api/admin/audit-log', sensitiveLimiter, async (req, res) => {
   if (!adminAuth) return;
   const sb = getSupabaseClient();
   if (!sb) return res.status(503).json({ success: false, message: 'Riwayat tindakan belum dapat dimuat.' });
-  const { data, error } = await sb
+  // P1-11: Owner hanya melihat tindakan Owner/platform, bukan audit
+  // operasional Brand pelanggan. Admin Pelanggan melihat audit Brand-nya.
+  let query = sb
     .from('security_audit_log')
-    .select('id, created_at, actor_username, actor_role, action, target_type, target_id, result, tenant_id')
-    .eq('tenant_id', targetTenantForRequest(req, adminAuth))
+    .select('id, created_at, actor_username, actor_role, action, target_type, target_id, result, tenant_id');
+  query = isPlatformOwnerAuth(adminAuth)
+    ? query.eq('actor_role', 'super_admin')
+        .or('action.like.license.%,action.like.owner.%,action.like.admin.%,action.eq.auth.logout')
+    : query.eq('tenant_id', targetTenantForRequest(req, adminAuth));
+  const { data, error } = await query
     .order('created_at', { ascending: false })
     .limit(100);
   if (error) return res.status(503).json({ success: false, message: 'Riwayat tindakan belum dapat dimuat.' });
@@ -2013,7 +2125,7 @@ async function expireMemberLoginRequests(sb, filters = {}) {
   }
 }
 
-app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res) => {
+app.post('/api/member/login-request', memberLoginIpLimiter, memberLoginDeviceLimiter, memberLoginRequestLimiter, async (req, res) => {
   try {
     const username = normalizeUsername(req.body?.username);
     const deviceId = typeof req.body?.device_id === 'string'
@@ -2035,9 +2147,10 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       });
     }
 
-    let matches;
+    let matches; let rawMatches = [];
     try {
       matches = await findActiveMembersByUsername(sb, username);
+      rawMatches = matches;
       const usable=[];
       for (const candidate of matches) {
         const license=await getLicenseStatusForTenant(candidate.tenant_id);
@@ -2052,19 +2165,19 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       });
     }
 
-    const proof = createMemberLoginRequestProof();
     const member = matches.length === 1 ? matches[0] : null;
-    const tenantId = member ? normalizeTenantSlug(member.tenant_id) : DEFAULT_TENANT_SLUG;
     if (!member) {
-      return res.status(202).json({
-        success: true,
-        status: 'pending',
-        message: MEMBER_LOGIN_REQUEST_MESSAGE,
-        request_token: proof.requestToken,
-        matching_code: proof.matchingCode,
-        expires_at: proof.expiresAt
-      });
+      // Keputusan Angga: username asal-asalan dijawab jelas, tanpa membuat
+      // permintaan persetujuan dan tanpa notifikasi. Rate limit endpoint
+      // melindungi dari tebakan beruntun; tidak ada data Brand/member bocor.
+      if (rawMatches.length === 1) {
+        return res.status(403).json({ success: false, code: 'BRAND_INACTIVE', message: 'Akses Brand sedang tidak aktif. Hubungi Admin Brand kamu.' });
+      }
+      await delayWrongUsername(req);
+      return res.status(404).json({ success: false, code: 'USERNAME_WRONG', message: 'Username salah. Periksa username dari Admin Brand kamu.' });
     }
+    const proof = createMemberLoginRequestProof();
+    const tenantId = normalizeTenantSlug(member.tenant_id);
 
     const deviceIdHash = hashSecretValue(deviceId);
     await expireMemberLoginRequests(sb, { expiredOnly: true, tenantId });
@@ -2138,9 +2251,7 @@ app.post('/api/member/login-request', memberLoginRequestLimiter, async (req, res
       message: MEMBER_LOGIN_REQUEST_MESSAGE,
       request_token: proof.requestToken,
       matching_code: proof.matchingCode,
-      expires_at: proof.expiresAt,
-      tenant_id: tenantId,
-      tenant_name: member.tenant_name
+      expires_at: proof.expiresAt
     });
   } catch (err) {
     console.error('[MEMBER LOGIN] Kesalahan membuat permintaan:', err.message || err);
@@ -2345,6 +2456,7 @@ app.post('/api/member/login-request/status', memberLoginStatusLimiter, async (re
 app.get('/api/admin/member-login-requests', sensitiveLimiter, async (req, res) => {
   const adminAuth = await requireAdminAuth(req, res);
   if (!adminAuth) return;
+  if (rejectOwnerOperational(adminAuth, res)) return;
 
   const sb = getSupabaseClient();
   if (!sb) {
@@ -2413,6 +2525,7 @@ async function decideMemberLoginRequest(req, res, decision) {
   try {
     const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
+    if (rejectOwnerOperational(adminAuth, res)) return;
     const tenantId = targetTenantForRequest(req, adminAuth);
 
     const requestId = String(req.params.id || '').trim();
@@ -2513,6 +2626,7 @@ app.post('/api/admin/members/:id/revoke-sessions', mutationLimiter, async (req, 
   try {
     const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
+    if (rejectOwnerOperational(adminAuth, res)) return;
 
     const memberId = String(req.params.id || '').trim();
     if (!memberId || memberId.length > 100) {
@@ -2561,6 +2675,7 @@ app.post('/api/admin/members/:id/status', mutationLimiter, async (req, res) => {
   try {
     const adminAuth = await requireAdminAuth(req, res);
     if (!adminAuth) return;
+    if (rejectOwnerOperational(adminAuth, res)) return;
 
     const memberId = String(req.params.id || '').trim();
     const isActive = req.body?.is_active;
@@ -2674,6 +2789,7 @@ app.delete('/api/admin/:id', mutationLimiter, async (req, res) => {
 
 app.post('/api/upload/freelancer-image', uploadLimiter, async (req,res)=>{
   const auth=await requireAdminAuth(req,res); if(!auth) return;
+  if (rejectOwnerOperational(auth, res)) return;
   const images=Array.isArray(req.body?.images)?req.body.images:[];
   if (!images.length || images.length>5) return res.status(400).json({success:false,message:'Unggah 1-5 foto.'});
   const sb=getSupabaseClient(); if(!sb) return res.status(503).json({success:false,message:'Storage belum terkonfigurasi.'});
@@ -3192,6 +3308,7 @@ async function handleDbSelect(req, res) {
     }
     if (rejectMustChangePassword(auth, res)) return;
     const tenantId = targetTenantForRequest(req, auth);
+    if (OWNER_OPERATIONAL_TABLES.includes(cleanTable) && rejectOwnerOperational(auth, res)) return;
     if (rule.readAccess === 'super_admin' && !isPlatformOwnerAuth(auth)) {
       return res.status(403).json({
         data: null,
@@ -3274,6 +3391,7 @@ async function handleDbInsert(req, res) {
     }
 
     if (rejectMustChangePassword(auth, res)) return;
+    if (OWNER_OPERATIONAL_TABLES.includes(cleanTable) && rejectOwnerOperational(auth, res)) return;
     const tenantId = targetTenantForRequest(req, auth);
     if (cleanTable === 'admins' || cleanTable === 'admin_config') {
       return res.status(403).json({
@@ -3434,6 +3552,7 @@ async function handleDbUpdate(req, res) {
     if (rejectMustChangePassword(auth, res)) return;
     const cleanTable = table.toLowerCase();
     const tenantId = targetTenantForRequest(req, auth);
+    if (OWNER_OPERATIONAL_TABLES.includes(cleanTable) && rejectOwnerOperational(auth, res)) return;
     if (cleanTable === 'admins') {
       return res.status(403).json({
         data: null,
@@ -3615,6 +3734,7 @@ async function handleDbDelete(req, res) {
     if (rejectMustChangePassword(auth, res)) return;
     const cleanTable = table.toLowerCase();
     const tenantId = targetTenantForRequest(req, auth);
+    if (OWNER_OPERATIONAL_TABLES.includes(cleanTable) && rejectOwnerOperational(auth, res)) return;
     if (cleanTable === 'admins' || cleanTable === 'admin_config') {
       return res.status(403).json({
         success: false,

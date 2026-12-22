@@ -169,9 +169,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
             PROSS INDO
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
-            Katalog talent privat untuk member
-          </p>
         </div>
 
         <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
@@ -180,9 +177,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
                 Masuk sebagai member
               </h2>
-              <p className="text-xs text-slate-500">
-                Masukkan username saja, lalu tunggu persetujuan admin usaha Anda.
-              </p>
             </div>
             <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
               <Users className="w-5 h-5" />
@@ -216,9 +210,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     } focus:ring-3 outline-none text-sm font-medium transition-all`}
                   />
                 </div>
-                <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                  Sistem otomatis menemukan usaha Anda. Katalog terbuka setelah admin usaha menyetujui.
-                </p>
               </div>
 
               {recoveredPending && (

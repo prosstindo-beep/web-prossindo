@@ -56,7 +56,7 @@ export const PwaPushControls: React.FC = () => {
     setBusy(true);
     try {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-        throw new Error('Browser ini belum mendukung Web Push. Di iPhone, instal aplikasi ke layar utama lalu buka dari ikon aplikasi.');
+        throw new Error('Perangkat/browser ini belum mendukung notifikasi web. Gunakan APK PROSS INDO Admin bila Android mendukung, atau buka dashboard berkala dan periksa antrean Persetujuan Member.');
       }
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') throw new Error('Izin notifikasi belum diberikan.');
@@ -107,7 +107,10 @@ export const PwaPushControls: React.FC = () => {
     <div className="rounded-2xl border border-slate-200 bg-white p-5">
       <h3 className="font-bold text-slate-900">Aplikasi & notifikasi</h3>
       <p className="mt-1 text-sm leading-relaxed text-slate-600">
-        Instal PROSS INDO di handphone dan aktifkan notifikasi untuk permintaan persetujuan member serta lead WhatsApp baru.
+        Android yang mendukung: gunakan APK PROSS INDO Admin dan izinkan notifikasi. Bila APK tidak bisa diinstal atau notifikasi tidak mendukung, website/PWA ini tetap berfungsi penuh untuk semua pekerjaan Admin Brand.
+      </p>
+      <p className="mt-2 text-sm leading-relaxed text-slate-600">
+        Notifikasi membantu, tetapi tidak dijamin sampai di semua handphone. Antrean Persetujuan Member di dashboard selalu menjadi cadangan: buka dashboard berkala bila notifikasi tidak mendukung.
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
         {!installed && (

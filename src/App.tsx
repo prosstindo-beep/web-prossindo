@@ -135,6 +135,9 @@ export default function App() {
         setFreelancers(res.data);
       } else if (res.error?.status === 401) {
         clearSessionAndRequireLogin();
+      } else if (res.error?.status === 403) {
+        // Owner memang tidak memakai katalog/talent Brand.
+        setFreelancers([]);
       } else {
         setCatalogError('Katalog gagal dimuat. Data kosong ini bukan berarti belum ada talent.');
       }
@@ -162,9 +165,9 @@ export default function App() {
 
       const [adminList, membersRes, leadsRes, loginRequests, auditRes] = await Promise.all([
         isOwner ? fetchAdminsApi() : Promise.resolve([] as AdminAccount[]),
-        dbProxy.select<Member>('members'),
-        dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
-        fetchMemberLoginRequestsApi(),
+        isOwner ? Promise.resolve({ data: [] as Member[], error: null }) : dbProxy.select<Member>('members'),
+        isOwner ? Promise.resolve({ data: [] as WaLead[], error: null }) : dbProxy.select<WaLead>('wa_leads', { order: 'created_at', ascending: false }),
+        isOwner ? Promise.resolve([]) : fetchMemberLoginRequestsApi(),
         fetchAuditLogApi()
       ]);
 
