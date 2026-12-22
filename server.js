@@ -738,6 +738,163 @@ function rejectMustChangePassword(auth, res) {
   return true;
 }
 
+
+// Fondasi SaaS: satu deployment saat ini melayani tenant dari TENANT_SLUG
+// (default pross-indo). Data lama diberi tenant_id; isolasi query penuh
+// diaktifkan bertahap. Lisensi tenant induk aktif tanpa kedaluwarsa.
+export const DEFAULT_TENANT_SLUG = 'pross-indo';
+export function evaluateLicenseStatus({ tenant, license, subscription } = {}, now = Date.now()) {
+  if (!tenant || tenant.status === 'disabled' || !license || license.status === 'disabled' ||
+      ['disabled', 'canceled'].includes(subscription?.status)) {
+    return { status: 'disabled', canUse: false, tenantSlug: tenant?.slug || DEFAULT_TENANT_SLUG, plan: license?.plan || null, expiresAt: license?.expires_at || null, graceEndsAt: null };
+  }
+  const expiresAt = license.expires_at || subscription?.current_period_end || null;
+  if (!expiresAt) {
+    return { status: 'active', canUse: true, tenantSlug: tenant.slug, plan: license.plan, expiresAt: null, graceEndsAt: null, isPlatformOwner: Boolean(tenant.is_platform_owner) };
+  }
+  const expiryMs = new Date(expiresAt).getTime();
+  const graceEndsMs = expiryMs + Number(license.grace_days || 0) * 86400000;
+  const status = now <= expiryMs ? 'active' : now <= graceEndsMs ? 'grace' : 'expired';
+  return {
+    status,
+    canUse: status !== 'expired',
+    tenantSlug: tenant.slug,
+    plan: license.plan,
+    expiresAt: new Date(expiryMs).toISOString(),
+    graceEndsAt: new Date(graceEndsMs).toISOString(),
+    isPlatformOwner: Boolean(tenant.is_platform_owner)
+  };
+}
+
+let licenseStatusCache = null;
+async function getCurrentLicenseStatus() {
+  if (licenseStatusCache && Date.now() - licenseStatusCache.at < 30000) return licenseStatusCache.value;
+  const tenantSlug = String(process.env.TENANT_SLUG || DEFAULT_TENANT_SLUG).trim().toLowerCase();
+  const sb = getSupabaseClient();
+  if (!sb) return { status: 'active', canUse: true, tenantSlug, plan: 'legacy', expiresAt: null, graceEndsAt: null, legacy: true };
+  const [tenantRes, licenseRes, subRes] = await Promise.all([
+    sb.from('tenants').select('slug,name,status,is_platform_owner').eq('slug', tenantSlug).maybeSingle(),
+    sb.from('licenses').select('id,tenant_slug,plan,status,expires_at,grace_days').eq('tenant_slug', tenantSlug).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    sb.from('subscriptions').select('id,tenant_slug,license_id,plan,status,current_period_end').eq('tenant_slug', tenantSlug).order('created_at', { ascending: false }).limit(1).maybeSingle()
+  ]);
+  const error = tenantRes.error || licenseRes.error || subRes.error;
+  if (error) {
+    // Sebelum migrasi SaaS dijalankan, PROSS INDO existing tetap berjalan.
+    if (/tenants|licenses|subscriptions|does not exist|schema cache|PGRST205/i.test(error.message || '')) {
+      return { status: 'active', canUse: true, tenantSlug, plan: 'legacy', expiresAt: null, graceEndsAt: null, legacy: true };
+    }
+    return { status: 'disabled', canUse: false, tenantSlug, plan: null, expiresAt: null, graceEndsAt: null };
+  }
+  const value = evaluateLicenseStatus({ tenant: tenantRes.data, license: licenseRes.data, subscription: subRes.data });
+  licenseStatusCache = { at: Date.now(), value };
+  return value;
+}
+
+app.use(async (req, res, next) => {
+  if (!req.path.startsWith('/api/')) return next();
+  const exempt = ['/api/health', '/api/keepalive', '/api/auth/verify', '/api/auth/logout', '/api/admin/login', '/api/admin/me/credentials', '/api/license/status'];
+  if (exempt.includes(req.path) || req.path.startsWith('/api/owner/')) return next();
+  if (!extractAuthToken(req)) return next();
+  const license = await getCurrentLicenseStatus();
+  if (!license.canUse) {
+    return res.status(402).json({ success: false, code: 'LICENSE_EXPIRED', message: 'Langganan tenant berakhir. Hubungi pemilik lisensi untuk perpanjangan.', license });
+  }
+  return next();
+});
+
+app.get('/api/license/status', sensitiveLimiter, async (req, res) => {
+  const auth = await verifyAnyAuth(req);
+  if (!auth) return res.status(401).json({ success: false, message: 'Sesi aktif diperlukan.' });
+  return res.json({ success: true, license: await getCurrentLicenseStatus() });
+});
+
+async function requirePlatformOwner(req, res) {
+  const auth = await requireAdminAuth(req, res, { superOnly: true });
+  if (!auth) return null;
+  const license = await getCurrentLicenseStatus();
+  if (!license.isPlatformOwner) {
+    res.status(403).json({ success: false, message: 'Panel pemilik lisensi hanya untuk SuperAdmin tenant induk.' });
+    return null;
+  }
+  return auth;
+}
+
+app.get('/api/owner/licenses', sensitiveLimiter, async (req, res) => {
+  const auth = await requirePlatformOwner(req, res);
+  if (!auth) return;
+  const sb = getSupabaseClient();
+  if (!sb) return res.status(503).json({ success: false, message: 'Database belum terkonfigurasi.' });
+  const [{ data: tenants, error: tenantError }, { data: licenses, error: licenseError }, { data: subscriptions, error: subError }] = await Promise.all([
+    sb.from('tenants').select('slug,name,status,is_platform_owner,created_at').order('created_at'),
+    sb.from('licenses').select('id,tenant_slug,plan,status,starts_at,expires_at,grace_days').order('created_at', { ascending: false }),
+    sb.from('subscriptions').select('id,tenant_slug,license_id,plan,status,current_period_start,current_period_end').order('created_at', { ascending: false })
+  ]);
+  if (tenantError || licenseError || subError) return res.status(503).json({ success: false, message: 'Migrasi SaaS belum dijalankan.' });
+  const items = tenants.map((tenant) => {
+    const license = licenses.find((row) => row.tenant_slug === tenant.slug) || null;
+    const subscription = subscriptions.find((row) => row.tenant_slug === tenant.slug) || null;
+    return { tenant, license, subscription, evaluated: evaluateLicenseStatus({ tenant, license, subscription }) };
+  });
+  return res.json({ success: true, items });
+});
+
+app.post('/api/owner/tenants', mutationLimiter, async (req, res) => {
+  const auth = await requirePlatformOwner(req, res);
+  if (!auth) return;
+  const slug = String(req.body?.slug || '').trim().toLowerCase();
+  const name = String(req.body?.name || '').trim().slice(0, 120);
+  const plan = String(req.body?.plan || 'standard').trim().slice(0, 50) || 'standard';
+  const months = Math.min(60, Math.max(1, Number(req.body?.months || 1)));
+  const graceDays = Math.min(90, Math.max(0, Number(req.body?.grace_days ?? 7)));
+  if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(slug) || !name || !Number.isFinite(months) || !Number.isFinite(graceDays)) {
+    return res.status(400).json({ success: false, message: 'Slug, nama, masa, atau tenggang lisensi tidak valid.' });
+  }
+  const sb = getSupabaseClient();
+  const expiresAt = new Date(Date.now() + months * 30 * 86400000).toISOString();
+  const { error: tenantError } = await sb.from('tenants').insert([{ slug, name, status: 'active', is_platform_owner: false }]);
+  if (tenantError) return res.status(tenantError.code === '23505' ? 409 : 503).json({ success: false, message: tenantError.code === '23505' ? 'Slug tenant sudah dipakai.' : 'Tenant belum dapat dibuat.' });
+  const { data: license, error: licenseError } = await sb.from('licenses')
+    .insert([{ tenant_slug: slug, plan, status: 'active', expires_at: expiresAt, grace_days: graceDays }])
+    .select('id').single();
+  if (licenseError) return res.status(503).json({ success: false, message: 'Tenant dibuat tetapi lisensi gagal; periksa panel pemilik.' });
+  await sb.from('subscriptions').insert([{ tenant_slug: slug, license_id: license.id, plan, status: 'active', current_period_end: expiresAt }]);
+  licenseStatusCache = null;
+  await auditLog(req, { ...auth.user, role: auth.role }, 'license.create', 'tenant', slug);
+  return res.status(201).json({ success: true, message: 'Tenant dan lisensi dibuat.', tenant: { slug, name, plan, expiresAt, graceDays } });
+});
+
+app.post('/api/owner/licenses/:tenantSlug/:action', mutationLimiter, async (req, res) => {
+  const auth = await requirePlatformOwner(req, res);
+  if (!auth) return;
+  const tenantSlug = String(req.params.tenantSlug || '').trim().toLowerCase();
+  const action = req.params.action;
+  if (!['extend', 'disable', 'activate'].includes(action)) return res.status(400).json({ success: false, message: 'Aksi lisensi tidak valid.' });
+  if (tenantSlug === DEFAULT_TENANT_SLUG && action === 'disable') return res.status(409).json({ success: false, message: 'Tenant induk PROSS INDO tidak dapat dinonaktifkan dari panel ini.' });
+  const sb = getSupabaseClient();
+  const { data: license, error } = await sb.from('licenses').select('id,expires_at,status')
+    .eq('tenant_slug', tenantSlug).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (error || !license) return res.status(404).json({ success: false, message: 'Lisensi tenant tidak ditemukan.' });
+  let update;
+  if (action === 'extend') {
+    const months = Math.min(60, Math.max(1, Number(req.body?.months || 1)));
+    const base = Math.max(Date.now(), license.expires_at ? new Date(license.expires_at).getTime() : Date.now());
+    update = { status: 'active', expires_at: new Date(base + months * 30 * 86400000).toISOString(), updated_at: new Date().toISOString() };
+  } else {
+    update = { status: action === 'disable' ? 'disabled' : 'active', updated_at: new Date().toISOString() };
+  }
+  const { error: updateError } = await sb.from('licenses').update(update).eq('id', license.id);
+  if (updateError) return res.status(503).json({ success: false, message: 'Lisensi belum dapat diubah.' });
+  await sb.from('subscriptions').update({
+    status: action === 'disable' ? 'disabled' : 'active',
+    current_period_end: update.expires_at || undefined,
+    updated_at: new Date().toISOString()
+  }).eq('license_id', license.id);
+  await sb.from('tenants').update({ status: action === 'disable' ? 'disabled' : 'active', updated_at: new Date().toISOString() }).eq('slug', tenantSlug);
+  licenseStatusCache = null;
+  await auditLog(req, { ...auth.user, role: auth.role }, `license.${action}`, 'tenant', tenantSlug);
+  return res.json({ success: true, message: action === 'extend' ? 'Lisensi diperpanjang.' : action === 'disable' ? 'Lisensi dinonaktifkan.' : 'Lisensi diaktifkan.' });
+});
+
 app.use((req,res,next)=>{
   if (['POST','PUT','DELETE','PATCH'].includes(req.method) && req.path.startsWith('/api/') && req.headers.cookie) {
     const origin=req.headers.origin;
@@ -1038,12 +1195,12 @@ app.post('/api/auth/verify', sensitiveLimiter, async (req, res) => {
 
     const adminAuth = await verifyAdminAuth(req);
     if (adminAuth && isAdminRole(adminAuth.role)) {
-      return res.json({ authenticated: true, role: adminAuth.role, user: adminAuth.user });
+      return res.json({ authenticated: true, role: adminAuth.role, user: adminAuth.user, license: await getCurrentLicenseStatus() });
     }
 
     const memberAuth = await verifyMemberAuth(req);
     if (memberAuth && memberAuth.role === 'member') {
-      return res.json({ authenticated: true, role: 'member', user: memberAuth.user });
+      return res.json({ authenticated: true, role: 'member', user: memberAuth.user, license: await getCurrentLicenseStatus() });
     }
 
     return res.status(401).json({

@@ -95,3 +95,15 @@ export interface AuditLogEntry {
   target_id?: string;
   result?: string;
 }
+
+
+export interface LicenseStatus {
+  status: 'active' | 'grace' | 'expired' | 'disabled' | string;
+  canUse: boolean;
+  tenantSlug: string;
+  plan?: string | null;
+  expiresAt?: string | null;
+  graceEndsAt?: string | null;
+  isPlatformOwner?: boolean;
+  legacy?: boolean;
+}

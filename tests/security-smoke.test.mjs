@@ -11,7 +11,7 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ADMIN_SESSION_SECRET;
 
-const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, validatePushSubscription, deriveVapidKeys, getPushConfig, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
+const { default: app, canDeleteDbTable, canPerformAdminUpdate, maskMemberEmail, maskMemberRowsForRole, validatePushSubscription, deriveVapidKeys, getPushConfig, evaluateLicenseStatus, memberCreatorFields, sanitizeAuditLogRow, isKeepaliveCooldownActive, KEEPALIVE_COOLDOWN_MS } = await import('../server.js');
 let server;
 let baseUrl;
 
@@ -363,4 +363,27 @@ test('VAPID turunan deterministik dan gagal tertutup', () => {
   assert.equal(getPushConfig({}, secret).publicKey, first.publicKey);
   assert.equal(getPushConfig({ VAPID_PUBLIC_KEY: 'public', VAPID_PRIVATE_KEY: 'private' }, secret).publicKey, 'public');
   assert.equal(getPushConfig({ VAPID_PUBLIC_KEY: 'public' }, secret).publicKey, '');
+});
+
+
+test('fondasi SaaS lisensi aktif tenggang berakhir dan panel pemilik', async () => {
+  const tenant = { slug: 'pelanggan', status: 'active', is_platform_owner: false };
+  const license = { plan: 'standard', status: 'active', expires_at: '2026-01-31T00:00:00.000Z', grace_days: 7 };
+  assert.equal(evaluateLicenseStatus({ tenant, license }, Date.parse('2026-01-15T00:00:00Z')).status, 'active');
+  assert.equal(evaluateLicenseStatus({ tenant, license }, Date.parse('2026-02-03T00:00:00Z')).status, 'grace');
+  assert.equal(evaluateLicenseStatus({ tenant, license }, Date.parse('2026-02-10T00:00:00Z')).canUse, false);
+  assert.equal(evaluateLicenseStatus({
+    tenant: { slug: 'pross-indo', status: 'active', is_platform_owner: true },
+    license: { plan: 'platform-owner', status: 'active', expires_at: null, grace_days: 0 }
+  }).canUse, true);
+  const migration = await readFile(new URL('../supabase/migrations/20261222_saas_foundation.sql', import.meta.url), 'utf8');
+  assert.match(migration, /create table if not exists public\.tenants/);
+  assert.match(migration, /create table if not exists public\.licenses/);
+  assert.match(migration, /create table if not exists public\.subscriptions/);
+  assert.match(migration, /tenant_id text not null default/);
+  assert.match(migration, /revoke all on table public\.licenses/);
+  const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /LICENSE_EXPIRED/);
+  assert.match(server, /requirePlatformOwner/);
+  assert.match(server, /license\.create/);
 });

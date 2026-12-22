@@ -74,6 +74,7 @@ export async function verifyAuthApi(): Promise<{
   authenticated: boolean;
   role?: string;
   user?: any;
+  license?: any;
   message?: string;
 }> {
   try {
@@ -91,7 +92,8 @@ export async function verifyAuthApi(): Promise<{
       return {
         authenticated: true,
         role: typeof data.role === 'string' ? data.role : undefined,
-        user: data.user
+        user: data.user,
+        license: data.license
       };
     }
 
@@ -920,3 +922,35 @@ async function pushMutation(path: string, body?: unknown): Promise<{ success: bo
 export const subscribePushApi = (subscription: PushSubscriptionJSON) => pushMutation('/api/push/subscribe', { subscription });
 export const unsubscribePushApi = (endpoint: string) => pushMutation('/api/push/unsubscribe', { endpoint });
 export const testPushApi = () => pushMutation('/api/push/test');
+
+
+export async function fetchLicenseStatusApi(): Promise<any | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/license/status`, { credentials: 'include', headers: { Accept: 'application/json' } });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data.success ? data.license : null;
+  } catch { return null; }
+}
+
+async function ownerMutation(path: string, body?: unknown): Promise<any> {
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    return { success: Boolean(res.ok && data.success), message: data.message, items: data.items };
+  } catch { return { success: false, message: 'Terjadi kesalahan jaringan.' }; }
+}
+
+export async function fetchOwnerLicensesApi(): Promise<any> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/licenses`, { credentials: 'include', headers: { Accept: 'application/json' } });
+    const data = await res.json().catch(() => ({}));
+    return { success: Boolean(res.ok && data.success), message: data.message, items: data.items || [] };
+  } catch { return { success: false, message: 'Terjadi kesalahan jaringan.', items: [] }; }
+}
+export const createTenantLicenseApi = (body: unknown) => ownerMutation('/api/owner/tenants', body);
+export const updateTenantLicenseApi = (slug: string, action: string, months = 1) =>
+  ownerMutation(`/api/owner/licenses/${encodeURIComponent(slug)}/${action}`, { months });

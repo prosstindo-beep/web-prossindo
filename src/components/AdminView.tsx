@@ -5,6 +5,7 @@ import { testWaConnectionApi } from '../api';
 import { buildMemberEditUpdate } from '../memberEdit.mjs';
 import { useAccessibleModal } from './accessibleModal';
 import { PwaPushControls } from './PwaPushControls';
+import { LicensePanel } from './LicensePanel';
 import { 
   ShieldCheck, 
   Users, 
@@ -624,6 +625,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       <div className="order-8"><PwaPushControls /></div>
+      {isSuperAdmin && <LicensePanel />}
       <div id="akun-saya" className="order-9 scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:scroll-mt-36 sm:p-6">
         <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-slate-900 text-white">

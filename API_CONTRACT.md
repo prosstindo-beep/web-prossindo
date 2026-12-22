@@ -132,3 +132,18 @@ frontend/backend berubah.
 - `409` konflik unik/perlindungan akun terakhir.
 - `429` batas percobaan.
 - `503` konfigurasi/layanan database belum tersedia.
+
+
+## Fondasi SaaS
+
+- `GET /api/license/status` — sesi sah; status aktif/tenggang/berakhir/nonaktif.
+- `GET /api/owner/licenses` — SuperAdmin tenant induk.
+- `POST /api/owner/tenants` — SuperAdmin tenant induk membuat tenant,
+  lisensi, dan subscription.
+- `POST /api/owner/licenses/:tenantSlug/extend|disable|activate` —
+  SuperAdmin tenant induk; tenant induk tidak dapat dinonaktifkan.
+- API tenant terkunci `402 LICENSE_EXPIRED` setelah masa tenggang.
+  Health, keepalive, verify, logout, login, status lisensi, panel pemilik,
+  dan ganti kredensial tetap dapat diakses untuk pemulihan.
+- Fondasi `tenant_id` belum berarti isolasi query multi-tenant penuh;
+  deployment saat ini melayani satu tenant melalui `TENANT_SLUG`.

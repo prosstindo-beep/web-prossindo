@@ -7,7 +7,8 @@ import {
   Member, 
   MemberLoginRequest,
   ToastMessage, 
-  WaLead 
+  WaLead,
+  LicenseStatus
 } from './types';
 import { 
   dbProxy, 
@@ -29,6 +30,7 @@ import {
   uploadFreelancerImagesToStorage,
   logoutApi,
   verifyAuthApi,
+  fetchLicenseStatusApi,
   clearAdminSession,
   clearMemberSession,
 } from './api';
@@ -47,6 +49,7 @@ import {
 
 export default function App() {
   // Navigation & User State
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
   const [currentView, setCurrentView] = useState<'loading' | 'login' | 'catalog' | 'detail' | 'admin' | 'password-change'>('loading');
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
 
@@ -204,6 +207,11 @@ export default function App() {
   }, [currentView]);
 
   useEffect(() => {
+    if (!currentUser) return;
+    fetchLicenseStatusApi().then((status) => { if (status) setLicense(status); });
+  }, [currentUser?.username, currentUser?.role]);
+
+  useEffect(() => {
     const restoreSession = async () => {
       try {
         // Cookie HttpOnly adalah sumber sesi utama. localStorage hanya
@@ -222,6 +230,7 @@ export default function App() {
           clearAdminSession();
           clearMemberSession();
           setCurrentUser(restoredUser);
+          setLicense(verifyRes.license || null);
           localStorage.setItem('currentUser', JSON.stringify(restoredUser));
           setCurrentView(restoredUser.must_change_password ? 'password-change' : restoredUser.role === 'member' ? 'catalog' : 'admin');
           if (restoredUser.must_change_password) return;
@@ -704,7 +713,21 @@ export default function App() {
       />
 
       {/* Main Content Areas based on currentView */}
+      {license?.status === 'grace' && (
+        <div className="bg-amber-100 px-4 py-3 text-center text-sm font-semibold text-amber-900" role="status">
+          Langganan masuk masa tenggang{license.graceEndsAt ? ` sampai ${new Date(license.graceEndsAt).toLocaleDateString('id-ID')}` : ''}. Perpanjang agar layanan tidak terkunci.
+        </div>
+      )}
       <main className="flex-1">
+        {license && !license.canUse && !(currentUser?.role === 'super_admin' && license.isPlatformOwner) ? (
+          <section className="mx-auto max-w-md px-4 py-12">
+            <div className="rounded-2xl border border-red-200 bg-white p-6 text-center">
+              <h1 className="text-xl font-bold text-slate-900">Langganan berakhir</h1>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">Akses tenant {license.tenantSlug} sedang terkunci. Hubungi pemilik lisensi untuk perpanjangan, lalu muat ulang halaman.</p>
+              <button type="button" onClick={handleLogout} className="mt-5 min-h-11 rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white">Keluar</button>
+            </div>
+          </section>
+        ) : (<>
         {currentView === 'loading' && (
           <div className="flex min-h-[50dvh] items-center justify-center px-4 text-sm font-semibold text-slate-600" role="status" aria-live="polite">Memeriksa sesi...</div>
         )}
@@ -835,6 +858,7 @@ export default function App() {
           />
           </Suspense>
         )}
+        </>)}
       </main>
 
       {/* Footer */}

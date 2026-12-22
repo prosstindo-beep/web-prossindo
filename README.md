@@ -30,6 +30,7 @@ Nama environment variable:
 - `ADMIN_SESSION_SECRET` — acak, minimal 32 karakter
 - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — opsional. Bila kosong, server menurunkan pasangan VAPID dari `ADMIN_SESSION_SECRET` kuat; jangan tampilkan private key
 - `ALLOWED_ORIGINS` — opsional, origin tambahan dipisah koma
+- `TENANT_SLUG` — tenant deployment ini; default `pross-indo`
 - `VITE_API_BASE_URL` — opsional; kosong untuk API satu domain
 
 Tanpa Supabase/secret yang sah, autentikasi gagal tertutup. Itu disengaja.
@@ -93,3 +94,15 @@ berbayar yang tidak pause karena aktivitas rendah.
   endpoint/kunci subscription tidak boleh masuk repo atau laporan.
 - CI yang diusulkan induk: secret scan, `npm audit`, required checks, dan
   pin GitHub Actions ke commit SHA.
+
+
+## Fondasi SaaS
+
+- Tabel `tenants`, `licenses`, dan `subscriptions` mengatur masa langganan.
+- Tenant `pross-indo` adalah tenant induk aktif tanpa kedaluwarsa.
+- Data lama diberi `tenant_id`; isolasi query multi-tenant penuh diaktifkan
+  bertahap setelah audit tiap jalur, jadi satu deployment saat ini melayani
+  satu tenant melalui `TENANT_SLUG`.
+- SuperAdmin tenant induk mengelola lisensi dari dashboard.
+- Lisensi berakhir mengunci API tenant dengan `402 LICENSE_EXPIRED`;
+  masa tenggang tetap dapat dipakai dengan peringatan.
